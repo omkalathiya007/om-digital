@@ -1,12 +1,12 @@
 // src/components/CinematicServices.jsx
-// Scroll-driven 5-scene cinematic services showcase using GSAP ScrollTrigger
+// Scroll-driven 4-scene cinematic services showcase using GSAP ScrollTrigger
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { ArrowRight } from 'lucide-react'
-import { SERVICES, PHOTOS, CARDS } from '../data/sampleData'
+import { SERVICES, PHOTOS } from '../data/sampleData'
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -15,7 +15,6 @@ const FALLBACK_PHOTOS = {
   'Song Shoot': 'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=1280&fm=webp&q=75',
   Engagement: 'https://images.unsplash.com/photo-1543599538-a6c4f6cc5c05?w=1280&fm=webp&q=75',
   'Baby Shower': 'https://images.unsplash.com/photo-1503454537195-1dcabb73ffb9?w=1280&fm=webp&q=75',
-  'Invitation Cards': 'https://images.unsplash.com/photo-1513201099705-a9746072f579?w=1280&fm=webp&q=75',
 }
 
 function toCompressedWebP(url) {
@@ -35,9 +34,14 @@ export default function CinematicServices() {
   const slideRefs = useRef([])
   const titleRefs = useRef([])
   const metaRefs = useRef([])
+  const progressWrapRef = useRef(null)
+  const progressTrackRef = useRef(null)
+  const progressFillRef = useRef(null)
+  const progressDotRef = useRef(null)
+  const counterRef = useRef(null)
+  const lastSceneRef = useRef(1)
 
   const [activeIndex, setActiveIndex] = useState(0)
-  const [scrollProgress, setScrollProgress] = useState(0)
   const [reducedMotion, setReducedMotion] = useState(() =>
     typeof window !== 'undefined'
       ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -51,12 +55,8 @@ export default function CinematicServices() {
     return SERVICES.map((srv) => {
       const matchedPhoto =
         PHOTOS.find((p) => p.category.toLowerCase() === srv.title.toLowerCase())?.url ||
-        (srv.title === 'Invitation Cards' ? CARDS[0]?.preview : null) ||
         FALLBACK_PHOTOS[srv.title]
-      const linkTo =
-        srv.title === 'Invitation Cards'
-          ? '/cards'
-          : `/gallery?category=${encodeURIComponent(srv.title)}`
+      const linkTo = `/gallery?category=${encodeURIComponent(srv.title)}`
       return {
         ...srv,
         bgUrl: toCompressedWebP(matchedPhoto),
@@ -97,6 +97,52 @@ export default function CinematicServices() {
 
     const count = scenes.length
     const ctx = gsap.context(() => {
+      const setFillScaleX = progressFillRef.current
+        ? gsap.quickSetter(progressFillRef.current, 'scaleX')
+        : null
+      const setDotX = progressDotRef.current
+        ? gsap.quickSetter(progressDotRef.current, 'x', 'px')
+        : null
+
+      let trackWidth = progressTrackRef.current
+        ? progressTrackRef.current.getBoundingClientRect().width
+        : 0
+
+      const syncProgressUI = (rawProgress) => {
+        const p = Math.max(0, Math.min(1, rawProgress))
+        if (setFillScaleX) setFillScaleX(p)
+        if (setDotX) setDotX(p * trackWidth)
+
+        const scene = Math.min(count, Math.floor(p * count) + 1)
+        if (scene !== lastSceneRef.current) {
+          lastSceneRef.current = scene
+          if (counterRef.current) {
+            counterRef.current.textContent = `${String(scene).padStart(2, '0')} / ${String(count).padStart(2, '0')}`
+          }
+          setActiveIndex(scene - 1)
+        }
+      }
+
+      const setLineVisible = (visible) => {
+        if (!progressWrapRef.current) return
+        gsap.to(progressWrapRef.current, {
+          opacity: visible ? 1 : 0,
+          duration: 0.2,
+          ease: 'power2.out',
+          overwrite: 'auto',
+        })
+      }
+
+      if (progressFillRef.current) {
+        gsap.set(progressFillRef.current, { scaleX: 0, transformOrigin: 'left center' })
+      }
+      if (progressDotRef.current) {
+        gsap.set(progressDotRef.current, { x: 0 })
+      }
+      if (progressWrapRef.current) {
+        gsap.set(progressWrapRef.current, { opacity: 0 })
+      }
+
       const maxExitBlur = isMobile ? 'blur(6px)' : 'blur(12px)'
       const maxBgBlur = isMobile ? 'blur(6px)' : 'blur(20px)'
       const maxEnterBlur = isMobile ? 'blur(6px)' : 'blur(14px)'
@@ -104,7 +150,7 @@ export default function CinematicServices() {
       const enterScale = isMobile ? 1.7 : 2.2
       const shiftX = isMobile ? 25 : 45
 
-      // Initialize all 5 scenes
+      // Initialize all 4 scenes
       scenes.forEach((_, idx) => {
         const isFirst = idx === 0
         gsap.set(bgRefs.current[idx], {
@@ -137,7 +183,7 @@ export default function CinematicServices() {
           anticipatePin: 1,
           scrub: 1,
           start: 'top top',
-          end: isMobile ? '+=300%' : '+=500%',
+          end: isMobile ? '+=240%' : '+=400%',
           invalidateOnRefresh: true,
           snap: {
             snapTo: 1 / (count - 1),
@@ -146,15 +192,25 @@ export default function CinematicServices() {
             ease: 'power2.out',
           },
           onUpdate: (self) => {
-            setScrollProgress(self.progress)
-            setActiveIndex(Math.round(self.progress * (count - 1)))
+            syncProgressUI(self.progress)
+          },
+          onEnter: () => setLineVisible(true),
+          onEnterBack: () => setLineVisible(true),
+          onLeave: () => setLineVisible(false),
+          onLeaveBack: () => setLineVisible(false),
+          onRefresh: (self) => {
+            trackWidth = progressTrackRef.current
+              ? progressTrackRef.current.getBoundingClientRect().width
+              : 0
+            syncProgressUI(self.progress)
+            setLineVisible(self.isActive)
           },
         },
       })
 
       stRef.current = tl.scrollTrigger
 
-      // Build 4 sequential transitions (each 1 unit long: t = i .. i+1)
+      // Build 3 sequential transitions (each 1 unit long: t = i .. i+1)
       for (let i = 0; i < count - 1; i++) {
         // 1. Outgoing giant title scales up, moves left, blurs, fades out
         tl.to(
@@ -275,6 +331,9 @@ export default function CinematicServices() {
             <h2 className="font-['Playfair_Display'] text-3xl sm:text-5xl font-bold gold-text">
               Crafted for Every Milestone
             </h2>
+            <p className="font-['Poppins'] text-xs sm:text-sm font-semibold tracking-widest text-[#D4AF37] mt-3" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              {`01 / ${String(scenes.length).padStart(2, '0')}`}
+            </p>
           </div>
 
           <div className="space-y-6">
@@ -368,7 +427,7 @@ export default function CinematicServices() {
 
         {/* Center-Left Giant Headlines + Right Vertical Index */}
         <div className="relative flex-1 flex items-center">
-          {/* 5 Overlaid Service Scenes */}
+          {/* 4 Overlaid Service Scenes */}
           <div className="relative w-full md:w-[74%] min-h-[260px] sm:min-h-[340px] flex items-center">
             {scenes.map((srv, idx) => (
               <div
@@ -480,14 +539,66 @@ export default function CinematicServices() {
           </div>
 
           <div className="flex items-center justify-between gap-4">
-            <div className="flex-1 h-[2px] bg-white/10 rounded-full overflow-hidden">
+            <div
+              ref={progressWrapRef}
+              className="relative flex-1 flex items-center"
+              style={{ opacity: 0, willChange: 'opacity' }}
+            >
+              {/* Track: 2px high, rgba(212,175,55,0.2) */}
               <div
-                className="h-full bg-gradient-to-r from-[#F5E09D] to-[#f9edb6] transition-[width] duration-150"
-                style={{ width: `${Math.max(4, scrollProgress * 100)}%` }}
-              />
+                ref={progressTrackRef}
+                className="relative w-full h-[2px] rounded-full"
+                style={{ backgroundColor: 'rgba(212, 175, 55, 0.2)' }}
+              >
+                {/* Fill: transform scaleX only, zero CSS transition */}
+                <div
+                  ref={progressFillRef}
+                  className="absolute inset-0 w-full h-full rounded-full"
+                  style={{
+                    background: 'linear-gradient(90deg, #F5E6BE, #D4AF37, #CD7F32)',
+                    transformOrigin: 'left center',
+                    transform: 'scaleX(0)',
+                    willChange: 'transform',
+                  }}
+                />
+
+                {/* Tick marks at each scene position (0% .. 100%) */}
+                {scenes.map((srv, idx) => {
+                  const pct = scenes.length > 1 ? (idx / (scenes.length - 1)) * 100 : 0
+                  return (
+                    <span
+                      key={srv.id}
+                      aria-hidden="true"
+                      className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[3px] h-[7px] rounded-full pointer-events-none"
+                      style={{
+                        left: `${pct}%`,
+                        backgroundColor: 'rgba(212, 175, 55, 0.55)',
+                      }}
+                    />
+                  )
+                })}
+
+                {/* Leading-edge glowing dot driven by translateX only */}
+                <span
+                  ref={progressDotRef}
+                  aria-hidden="true"
+                  className="absolute top-1/2 left-0 -mt-[4px] -ml-[4px] w-2 h-2 rounded-full pointer-events-none"
+                  style={{
+                    backgroundColor: '#F5E6BE',
+                    boxShadow: '0 0 10px 2px rgba(212, 175, 55, 0.85)',
+                    transform: 'translateX(0px)',
+                    willChange: 'transform',
+                  }}
+                />
+              </div>
             </div>
-            <span className="font-['Poppins'] text-xs sm:text-sm font-semibold tracking-widest text-[#F5E09D] tabular-nums shrink-0">
-              {String(activeIndex + 1).padStart(2, '0')} / {String(scenes.length).padStart(2, '0')}
+
+            <span
+              ref={counterRef}
+              className="font-['Poppins'] text-xs sm:text-sm font-semibold tracking-widest text-[#D4AF37] shrink-0"
+              style={{ fontVariantNumeric: 'tabular-nums' }}
+            >
+              {`01 / ${String(scenes.length).padStart(2, '0')}`}
             </span>
           </div>
         </div>

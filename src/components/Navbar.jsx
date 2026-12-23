@@ -6,15 +6,14 @@ import { motion, AnimatePresence } from 'framer-motion'
 
 // Navigation links
 const NAV_LINKS = [
-  { label: 'Home',    path: '/' },
+  { label: 'Home', path: '/' },
   { label: 'Gallery', path: '/gallery' },
-  { label: 'Cards',   path: '/cards' },
-  { label: 'About',   path: '/about' },
+  { label: 'About', path: '/about' },
 ]
 
 export default function Navbar() {
-  const [menuOpen, setMenuOpen]   = useState(false)
-  const [scrolled, setScrolled]   = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [scrolled, setScrolled] = useState(false)
   const location = useLocation()
 
   // Add glass background when user scrolls down
@@ -29,9 +28,8 @@ export default function Navbar() {
 
   return (
     <header
-      className={`fixed top-0 left-0 right-0 w-full z-50 transition-all duration-300 ${
-        scrolled ? 'bg-[#0A0A0A]/90 backdrop-blur-md border-b border-[#F5E09D]/15' : 'bg-transparent'
-      }`}
+      className={`fixed top-0 left-0 right-0 w-full z-50 transition-all duration-300 ${scrolled ? 'bg-[#0A0A0A]/90 backdrop-blur-md border-b border-[#F5E09D]/15' : 'bg-transparent'
+        }`}
     >
       <nav className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex items-center justify-between">
 
@@ -49,11 +47,10 @@ export default function Navbar() {
             <li key={path}>
               <Link
                 to={path}
-                className={`font-['Poppins'] text-base font-medium tracking-wide transition-colors ${
-                  location.pathname === path
+                className={`font-['Poppins'] text-base font-medium tracking-wide transition-colors ${location.pathname === path
                     ? 'text-[#F5E09D]'
                     : 'text-[#F5F1E8]/80 hover:text-[#F5E09D]'
-                }`}
+                  }`}
               >
                 {label}
               </Link>
@@ -95,9 +92,8 @@ export default function Navbar() {
                 <li key={path}>
                   <Link
                     to={path}
-                    className={`block font-['Poppins'] text-base py-2 border-b border-white/5 ${
-                      location.pathname === path ? 'text-[#F5E09D]' : 'text-[#F5F1E8]/80'
-                    }`}
+                    className={`block font-['Poppins'] text-base py-2 border-b border-white/5 ${location.pathname === path ? 'text-[#F5E09D]' : 'text-[#F5F1E8]/80'
+                      }`}
                   >
                     {label}
                   </Link>

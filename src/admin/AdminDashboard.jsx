@@ -2,13 +2,31 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Camera, Video, Film, CreditCard, Star, Settings, FileText,
-  LogOut, Plus, Trash2, Edit3, Save, Check, AlertTriangle, Eye, ArrowUpRight
+  Camera, Video, Star, Settings, FileText,
+  LogOut, Plus, Trash2, Save, Check, ArrowUpRight, ArrowUp, ArrowDown
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import {
-  PHOTOS, VIDEOS, CARDS, REVIEWS, HOW_I_WORK, RULES, BUSINESS
+  PHOTOS, REVIEWS, HOW_I_WORK, RULES, BUSINESS
+  REVIEWS, HOW_I_WORK, RULES, BUSINESS
 } from '../data/sampleData'
+import {
+  getPhotoCategories,
+  savePhotoCategories,
+  getStoredPhotos,
+  saveStoredPhotos,
+  photoBelongsToCategory,
+  getPhotoCategoryCover,
+} from '../lib/photoStore'
+import {
+  getVideoCategories,
+  saveVideoCategories,
+  getStoredVideos,
+  saveStoredVideos,
+  videoBelongsToCategory,
+  getCategoryCover,
+  toWebPThumb,
+} from '../lib/videoStore'
 
 export default function AdminDashboard() {
   const navigate = useNavigate()
@@ -17,17 +35,29 @@ export default function AdminDashboard() {
 
   // Local state initialized with sample data (allows immediate demo usage even without Supabase connection)
   const [photosList, setPhotosList] = useState(PHOTOS)
-  const [videosList, setVideosList] = useState(VIDEOS)
-  const [cardsList, setCardsList] = useState(CARDS)
+  const [photosList, setPhotosList] = useState(getStoredPhotos)
+  const [photoCategories, setPhotoCategories] = useState(getPhotoCategories)
+  const [videosList, setVideosList] = useState(getStoredVideos)
+  const [videoCategories, setVideoCategories] = useState(getVideoCategories)
   const [reviewsList, setReviewsList] = useState(REVIEWS)
-  const [howIWorkList, setHowIWorkList] = useState(HOW_I_WORK)
-  const [rulesList, setRulesList] = useState(RULES)
+  const [howIWorkList] = useState(HOW_I_WORK)
+  const [rulesList] = useState(RULES)
   const [businessSettings, setBusinessSettings] = useState(BUSINESS)
 
   // Modals / Form inputs
   const [newPhoto, setNewPhoto] = useState({ category: 'Wedding', url: '', alt: '' })
-  const [newVideo, setNewVideo] = useState({ category: 'Wedding Reel', title: '', thumb: '', youtubeId: '', isReel: true })
-  const [newCard, setNewCard] = useState({ type: 'Animation', title: '', preview: '', price: '₹500', msg: '' })
+  const [newPhoto, setNewPhoto] = useState({ category: '', url: '', alt: '' })
+  const [newPhotoCategory, setNewPhotoCategory] = useState({ name: '', coverUrl: '' })
+  const [newVideo, setNewVideo] = useState({
+    category: '',
+    title: '',
+    thumb: '',
+    youtubeId: '',
+    videoUrl: '',
+    duration: '',
+    isReel: true,
+  })
+  const [newCategory, setNewCategory] = useState({ name: '', isReel: true, coverUrl: '' })
   const [newReview, setNewReview] = useState({ name: '', event: 'Wedding', stars: 5, text: '' })
 
   const showNotification = (msg) => {
@@ -41,57 +71,183 @@ export default function AdminDashboard() {
   }
 
   // 1. Photo actions
+  // 1. Photo & Photo Category actions
+  const updatePhotosList = (next) => {
+    setPhotosList(next)
+    saveStoredPhotos(next)
+  }
+
+  const updatePhotoCategories = (next) => {
+    setPhotoCategories(next)
+    savePhotoCategories(next)
+  }
+
+  const handleAddPhotoCategory = (e) => {
+    e.preventDefault()
+    const trimmed = newPhotoCategory.name.trim()
+    if (!trimmed) return
+    const item = {
+      id: `pcat-${Date.now()}`,
+      name: trimmed,
+      coverUrl: newPhotoCategory.coverUrl.trim(),
+    }
+    updatePhotoCategories([...photoCategories, item])
+    setNewPhotoCategory({ name: '', coverUrl: '' })
+    showNotification('Photo category added to bookshelf!')
+  }
+
+  const handleRenamePhotoCategory = (id, nextName) => {
+    updatePhotoCategories(
+      photoCategories.map((c) => (c.id === id ? { ...c, name: nextName } : c))
+    )
+  }
+
+  const handleUpdatePhotoCategoryCover = (id, coverUrl) => {
+    updatePhotoCategories(
+      photoCategories.map((c) => (c.id === id ? { ...c, coverUrl } : c))
+    )
+  }
+
+  const handleMovePhotoCategory = (idx, direction) => {
+    const targetIdx = idx + direction
+    if (targetIdx < 0 || targetIdx >= photoCategories.length) return
+    const next = [...photoCategories]
+    const [moved] = next.splice(idx, 1)
+    next.splice(targetIdx, 0, moved)
+    updatePhotoCategories(next)
+    showNotification('Photo category order updated!')
+  }
+
+  const handleDeletePhotoCategory = (id) => {
+    if (window.confirm('Remove this category from the Photo Collections bookshelf?')) {
+      updatePhotoCategories(photoCategories.filter((c) => c.id !== id))
+      showNotification('Photo category removed.')
+    }
+  }
+
   const handleAddPhoto = (e) => {
     e.preventDefault()
     if (!newPhoto.url) return
     const item = { id: Date.now(), ...newPhoto }
     setPhotosList([item, ...photosList])
     setNewPhoto({ category: 'Wedding', url: '', alt: '' })
+    const fallbackCat = photoCategories[0]?.name || 'Wedding'
+    const selectedCat = newPhoto.category || fallbackCat
+    const item = { id: Date.now(), ...newPhoto, category: selectedCat }
+    updatePhotosList([item, ...photosList])
+    setNewPhoto({ category: selectedCat, url: '', alt: '' })
     showNotification('Photo published successfully!')
   }
 
   const handleDeletePhoto = (id) => {
     if (window.confirm('Are you sure you want to delete this photo?')) {
       setPhotosList(photosList.filter(p => p.id !== id))
+      updatePhotosList(photosList.filter(p => p.id !== id))
       showNotification('Photo deleted.')
     }
   }
 
-  // 2. Video actions
+  // 2. Video & Video Category actions
+  const updateVideosList = (next) => {
+    setVideosList(next)
+    saveStoredVideos(next)
+  }
+
+  const updateVideoCategories = (next) => {
+    setVideoCategories(next)
+    saveVideoCategories(next)
+  }
+
+  const handleAddVideoCategory = (e) => {
+    e.preventDefault()
+    const trimmed = newCategory.name.trim()
+    if (!trimmed) return
+    const item = {
+      id: `cat-${Date.now()}`,
+      name: trimmed,
+      matchKey: trimmed,
+      isReel: newCategory.isReel,
+      coverUrl: newCategory.coverUrl.trim(),
+    }
+    updateVideoCategories([...videoCategories, item])
+    setNewCategory({ name: '', isReel: true, coverUrl: '' })
+    showNotification('Video category added to shelf!')
+  }
+
+  const handleRenameVideoCategory = (id, nextName) => {
+    updateVideoCategories(
+      videoCategories.map((c) => (c.id === id ? { ...c, name: nextName } : c))
+    )
+  }
+
+  const handleUpdateCategoryCover = (id, coverUrl) => {
+    updateVideoCategories(
+      videoCategories.map((c) => (c.id === id ? { ...c, coverUrl } : c))
+    )
+  }
+
+  const handleToggleCategoryFormat = (id) => {
+    updateVideoCategories(
+      videoCategories.map((c) => (c.id === id ? { ...c, isReel: !c.isReel } : c))
+    )
+  }
+
+  const handleMoveVideoCategory = (idx, direction) => {
+    const targetIdx = idx + direction
+    if (targetIdx < 0 || targetIdx >= videoCategories.length) return
+    const next = [...videoCategories]
+    const [moved] = next.splice(idx, 1)
+    next.splice(targetIdx, 0, moved)
+    updateVideoCategories(next)
+    showNotification('Category order updated!')
+  }
+
+  const handleDeleteVideoCategory = (id) => {
+    if (window.confirm('Remove this category from the Video Collections bookshelf?')) {
+      updateVideoCategories(videoCategories.filter((c) => c.id !== id))
+      showNotification('Video category removed.')
+    }
+  }
+
   const handleAddVideo = (e) => {
     e.preventDefault()
-    if (!newVideo.youtubeId && !newVideo.thumb) return
-    const item = { id: Date.now(), ...newVideo }
-    setVideosList([item, ...videosList])
-    setNewVideo({ category: 'Wedding Reel', title: '', thumb: '', youtubeId: '', isReel: true })
+    if (!newVideo.youtubeId && !newVideo.videoUrl && !newVideo.thumb) return
+    const fallbackCat = videoCategories[0]?.name || 'Wedding Reel'
+    const selectedCatName = typeof newVideo.category === 'string' && newVideo.category
+      ? newVideo.category
+      : fallbackCat
+    const catObj = videoCategories.find((c) => c.name === selectedCatName)
+    const item = {
+      id: Date.now(),
+      category: selectedCatName,
+      title: newVideo.title,
+      thumb: newVideo.thumb,
+      youtubeId: newVideo.youtubeId,
+      videoUrl: newVideo.videoUrl,
+      duration: newVideo.duration,
+      isReel: catObj ? catObj.isReel : newVideo.isReel,
+    }
+    updateVideosList([item, ...videosList])
+    setNewVideo({
+      category: selectedCatName,
+      title: '',
+      thumb: '',
+      youtubeId: '',
+      videoUrl: '',
+      duration: '',
+      isReel: catObj ? catObj.isReel : true,
+    })
     showNotification('Video/Reel added successfully!')
   }
 
   const handleDeleteVideo = (id) => {
     if (window.confirm('Are you sure you want to remove this video?')) {
-      setVideosList(videosList.filter(v => v.id !== id))
+      updateVideosList(videosList.filter(v => v.id !== id))
       showNotification('Video removed.')
     }
   }
 
-  // 3. Card actions
-  const handleAddCard = (e) => {
-    e.preventDefault()
-    if (!newCard.title || !newCard.preview) return
-    const item = { id: Date.now(), ...newCard }
-    setCardsList([item, ...cardsList])
-    setNewCard({ type: 'Animation', title: '', preview: '', price: '₹500', msg: '' })
-    showNotification('Card template added!')
-  }
-
-  const handleDeleteCard = (id) => {
-    if (window.confirm('Delete this card design?')) {
-      setCardsList(cardsList.filter(c => c.id !== id))
-      showNotification('Card deleted.')
-    }
-  }
-
-  // 4. Review actions
+  // 3. Review actions
   const handleAddReview = (e) => {
     e.preventDefault()
     if (!newReview.name || !newReview.text) return
@@ -125,7 +281,6 @@ export default function AdminDashboard() {
             {[
               { id: 'photos', label: 'Photos Management', icon: Camera },
               { id: 'videos', label: 'Videos & Reels', icon: Video },
-              { id: 'cards', label: 'Cards Catalogue', icon: CreditCard },
               { id: 'settings', label: 'Contact & Settings', icon: Settings },
               { id: 'reviews', label: 'Client Reviews', icon: Star },
               { id: 'workflow', label: 'Process & Rules', icon: FileText },
@@ -135,11 +290,10 @@ export default function AdminDashboard() {
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all text-left ${
-                    activeTab === tab.id
-                      ? 'bg-gradient-to-r from-[#D4AF37] to-[#F0D060] text-black font-semibold shadow-md shadow-[#D4AF37]/20'
-                      : 'text-white/70 hover:bg-white/5 hover:text-white'
-                  }`}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all text-left ${activeTab === tab.id
+                    ? 'bg-gradient-to-r from-[#D4AF37] to-[#F0D060] text-black font-semibold shadow-md shadow-[#D4AF37]/20'
+                    : 'text-white/70 hover:bg-white/5 hover:text-white'
+                    }`}
                 >
                   <Icon size={18} />
                   <span>{tab.label}</span>
@@ -186,6 +340,133 @@ export default function AdminDashboard() {
               <div>
                 <h2 className="font-['Playfair_Display'] text-3xl font-bold text-white">Photos Library</h2>
                 <p className="text-sm text-white/50">Upload new high-resolution event photos or change categories.</p>
+                <p className="text-sm text-white/50">Manage Photo Collections bookshelf categories, covers, order, and photos.</p>
+              </div>
+            </div>
+
+            {/* Photo Collections Bookshelf Categories */}
+            <div className="glass-card p-6 rounded-2xl border border-[#D4AF37]/30 space-y-5">
+              <div>
+                <h3 className="font-bold text-lg text-white">Photo Collections Bookshelf Categories</h3>
+                <p className="text-xs text-white/50">
+                  Changes here immediately sync with the Gallery Photo Department 3D bookshelf.
+                </p>
+              </div>
+
+              <form onSubmit={handleAddPhotoCategory} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <input
+                  type="text"
+                  required
+                  placeholder="New Category Name"
+                  value={newPhotoCategory.name}
+                  onChange={e => setNewPhotoCategory({ ...newPhotoCategory, name: e.target.value })}
+                  className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white"
+                />
+                <input
+                  type="url"
+                  placeholder="Cover Photo URL (optional)"
+                  value={newPhotoCategory.coverUrl}
+                  onChange={e => setNewPhotoCategory({ ...newPhotoCategory, coverUrl: e.target.value })}
+                  className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white"
+                />
+                <button type="submit" className="btn-gold text-xs py-2.5 px-4 justify-center">
+                  <Plus size={15} />
+                  <span>Add Category</span>
+                </button>
+              </form>
+
+              <div className="space-y-3">
+                {photoCategories.map((cat, idx) => {
+                  const catPhotos = photosList.filter((p) => photoBelongsToCategory(p, cat))
+                  const activeCover = getPhotoCategoryCover(cat, catPhotos)
+                  return (
+                    <div
+                      key={cat.id}
+                      className="flex flex-col lg:flex-row lg:items-center gap-4 p-4 rounded-xl bg-white/5 border border-white/10"
+                    >
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span className="text-xs font-bold text-[#D4AF37] tabular-nums w-6">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <div className="w-12 h-16 rounded-lg overflow-hidden bg-[#161616] border border-[#D4AF37]/30 shrink-0">
+                          {activeCover ? (
+                            <img
+                              src={toWebPThumb(activeCover, 200)}
+                              alt={cat.name}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : null}
+                        </div>
+                      </div>
+
+                      <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <input
+                          type="text"
+                          value={cat.name}
+                          onChange={(e) => handleRenamePhotoCategory(cat.id, e.target.value)}
+                          aria-label={`Photo category ${idx + 1} name`}
+                          className="px-3 py-2 rounded-lg bg-[#141414] border border-white/10 text-sm text-white"
+                        />
+                        <input
+                          type="url"
+                          placeholder="Cover photo URL (blank = first photo)"
+                          value={cat.coverUrl || ''}
+                          onChange={(e) => handleUpdatePhotoCategoryCover(cat.id, e.target.value)}
+                          aria-label={`Photo category ${idx + 1} cover URL`}
+                          className="px-3 py-2 rounded-lg bg-[#141414] border border-white/10 text-sm text-white"
+                        />
+                        {catPhotos.length > 0 && (
+                          <div className="sm:col-span-2 flex flex-wrap items-center gap-2">
+                            <span className="text-[11px] text-white/50">Quick-pick cover:</span>
+                            {catPhotos.slice(0, 6).map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => handleUpdatePhotoCategoryCover(cat.id, p.url)}
+                                title={p.alt}
+                                className={`w-8 h-8 rounded overflow-hidden border transition-all cursor-pointer ${cat.coverUrl === p.url
+                                  ? 'border-[#D4AF37] ring-1 ring-[#D4AF37]'
+                                  : 'border-white/20 hover:border-[#D4AF37]/60'
+                                  }`}
+                              >
+                                <img src={toWebPThumb(p.url, 120)} alt="" className="w-full h-full object-cover" />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleMovePhotoCategory(idx, -1)}
+                          disabled={idx === 0}
+                          className="p-2 rounded-lg bg-[#141414] border border-white/10 text-white/70 hover:text-[#D4AF37] disabled:opacity-30 cursor-pointer"
+                          aria-label={`Move ${cat.name} up`}
+                        >
+                          <ArrowUp size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMovePhotoCategory(idx, 1)}
+                          disabled={idx === photoCategories.length - 1}
+                          className="p-2 rounded-lg bg-[#141414] border border-white/10 text-white/70 hover:text-[#D4AF37] disabled:opacity-30 cursor-pointer"
+                          aria-label={`Move ${cat.name} down`}
+                        >
+                          <ArrowDown size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePhotoCategory(cat.id)}
+                          className="p-2 rounded-lg bg-red-950/40 text-red-400 hover:bg-red-900/60 cursor-pointer"
+                          aria-label={`Delete ${cat.name}`}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
             </div>
 
@@ -206,12 +487,17 @@ export default function AdminDashboard() {
                 />
                 <select
                   value={newPhoto.category}
+                  value={newPhoto.category || photoCategories[0]?.name || ''}
                   onChange={e => setNewPhoto({ ...newPhoto, category: e.target.value })}
                   className="px-4 py-2.5 rounded-xl bg-[#141414] border border-white/10 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
                 >
                   {['Wedding', 'Song Shoot', 'Engagement', 'Couple', 'Baby Shower'].map(c => (
                     <option key={c} value={c}>{c}</option>
-                  ))}
+                  {
+                      photoCategories.map(c => (
+                        <option key={c.id} value={c.name}>{c.name}</option>
+                      ))
+                    }
                 </select>
                 <input
                   type="text"
@@ -252,7 +538,151 @@ export default function AdminDashboard() {
           <div className="space-y-8">
             <div>
               <h2 className="font-['Playfair_Display'] text-3xl font-bold text-white">Videos & Reels</h2>
-              <p className="text-sm text-white/50">Manage widescreen video teasers and vertical 9:16 Instagram-style reels.</p>
+              <p className="text-sm text-white/50">Manage Video Collections bookshelf categories, covers, order, and videos.</p>
+            </div>
+
+            {/* Category Bookshelf Management (Order, Rename, Format, Cover Thumbnail) */}
+            <div className="glass-card p-6 rounded-2xl border border-[#D4AF37]/30 space-y-5">
+              <div>
+                <h3 className="font-bold text-lg text-white">Video Collections Bookshelf Categories</h3>
+                <p className="text-xs text-white/50">
+                  Changes here immediately sync with the Gallery Video Department 3D bookshelf.
+                </p>
+              </div>
+
+              {/* Add Category Form */}
+              <form onSubmit={handleAddVideoCategory} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <input
+                  type="text"
+                  required
+                  placeholder="New Category Name"
+                  value={newCategory.name}
+                  onChange={e => setNewCategory({ ...newCategory, name: e.target.value })}
+                  className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white"
+                />
+                <input
+                  type="url"
+                  placeholder="Cover Thumbnail URL (optional)"
+                  value={newCategory.coverUrl}
+                  onChange={e => setNewCategory({ ...newCategory, coverUrl: e.target.value })}
+                  className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white"
+                />
+                <select
+                  value={newCategory.isReel ? 'reel' : 'wide'}
+                  onChange={e => setNewCategory({ ...newCategory, isReel: e.target.value === 'reel' })}
+                  className="px-4 py-2.5 rounded-xl bg-[#141414] border border-white/10 text-sm text-white"
+                >
+                  <option value="reel">9:16 Reel</option>
+                  <option value="wide">16:9 Demo Video</option>
+                </select>
+                <button type="submit" className="btn-gold text-xs py-2.5 px-4 justify-center">
+                  <Plus size={15} />
+                  <span>Add Category</span>
+                </button>
+              </form>
+
+              {/* Ordered Categories List */}
+              <div className="space-y-3">
+                {videoCategories.map((cat, idx) => {
+                  const catVideos = videosList.filter((v) => videoBelongsToCategory(v, cat))
+                  const activeCover = getCategoryCover(cat, catVideos)
+                  return (
+                    <div
+                      key={cat.id}
+                      className="flex flex-col lg:flex-row lg:items-center gap-4 p-4 rounded-xl bg-white/5 border border-white/10"
+                    >
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span className="text-xs font-bold text-[#D4AF37] tabular-nums w-6">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <div className="w-12 h-16 rounded-lg overflow-hidden bg-[#161616] border border-[#D4AF37]/30 shrink-0">
+                          {activeCover ? (
+                            <img
+                              src={toWebPThumb(activeCover, 200)}
+                              alt={cat.name}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : null}
+                        </div>
+                      </div>
+
+                      <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <input
+                          type="text"
+                          value={cat.name}
+                          onChange={(e) => handleRenameVideoCategory(cat.id, e.target.value)}
+                          aria-label={`Category ${idx + 1} name`}
+                          className="px-3 py-2 rounded-lg bg-[#141414] border border-white/10 text-sm text-white"
+                        />
+                        <input
+                          type="url"
+                          placeholder="Cover thumbnail URL (blank = first video)"
+                          value={cat.coverUrl || ''}
+                          onChange={(e) => handleUpdateCategoryCover(cat.id, e.target.value)}
+                          aria-label={`Category ${idx + 1} cover URL`}
+                          className="px-3 py-2 rounded-lg bg-[#141414] border border-white/10 text-sm text-white"
+                        />
+                        {catVideos.length > 0 && (
+                          <div className="sm:col-span-2 flex flex-wrap items-center gap-2">
+                            <span className="text-[11px] text-white/50">Quick-pick cover:</span>
+                            {catVideos.slice(0, 6).map((v) => (
+                              <button
+                                key={v.id}
+                                type="button"
+                                onClick={() => handleUpdateCategoryCover(cat.id, v.thumb)}
+                                title={v.title}
+                                className={`w-8 h-8 rounded overflow-hidden border transition-all cursor-pointer ${cat.coverUrl === v.thumb
+                                  ? 'border-[#D4AF37] ring-1 ring-[#D4AF37]'
+                                  : 'border-white/20 hover:border-[#D4AF37]/60'
+                                  }`}
+                              >
+                                <img src={toWebPThumb(v.thumb, 120)} alt="" className="w-full h-full object-cover" />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleCategoryFormat(cat.id)}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#141414] border border-white/15 text-[11px] text-[#F5E6BE] hover:border-[#D4AF37] cursor-pointer"
+                          title="Toggle 9:16 Reel / 16:9 Demo"
+                        >
+                          {cat.isReel ? '9:16 Reel' : '16:9 Demo'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveVideoCategory(idx, -1)}
+                          disabled={idx === 0}
+                          className="p-2 rounded-lg bg-[#141414] border border-white/10 text-white/70 hover:text-[#D4AF37] disabled:opacity-30 cursor-pointer"
+                          aria-label={`Move ${cat.name} up`}
+                        >
+                          <ArrowUp size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveVideoCategory(idx, 1)}
+                          disabled={idx === videoCategories.length - 1}
+                          className="p-2 rounded-lg bg-[#141414] border border-white/10 text-white/70 hover:text-[#D4AF37] disabled:opacity-30 cursor-pointer"
+                          aria-label={`Move ${cat.name} down`}
+                        >
+                          <ArrowDown size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteVideoCategory(cat.id)}
+                          className="p-2 rounded-lg bg-red-950/40 text-red-400 hover:bg-red-900/60 cursor-pointer"
+                          aria-label={`Delete ${cat.name}`}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
             </div>
 
             {/* Add Video Form */}
@@ -261,7 +691,7 @@ export default function AdminDashboard() {
                 <Plus size={18} className="text-[#D4AF37]" />
                 <span>Add Video or Reel</span>
               </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 <input
                   type="text"
                   required
@@ -272,9 +702,16 @@ export default function AdminDashboard() {
                 />
                 <input
                   type="text"
-                  placeholder="YouTube Video ID (e.g. dQw4w9WgXcQ)"
+                  placeholder="YouTube Video ID or URL"
                   value={newVideo.youtubeId}
                   onChange={e => setNewVideo({ ...newVideo, youtubeId: e.target.value })}
+                  className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white"
+                />
+                <input
+                  type="url"
+                  placeholder="MP4 Preview URL (optional)"
+                  value={newVideo.videoUrl}
+                  onChange={e => setNewVideo({ ...newVideo, videoUrl: e.target.value })}
                   className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white"
                 />
                 <input
@@ -284,21 +721,30 @@ export default function AdminDashboard() {
                   onChange={e => setNewVideo({ ...newVideo, thumb: e.target.value })}
                   className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white"
                 />
+                <input
+                  type="text"
+                  placeholder="Duration (e.g. 03:45)"
+                  value={newVideo.duration}
+                  onChange={e => setNewVideo({ ...newVideo, duration: e.target.value })}
+                  className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white"
+                />
                 <select
-                  value={newVideo.category}
-                  onChange={e => setNewVideo({
-                    ...newVideo,
-                    category: e.target.value,
-                    isReel: e.target.value.includes('Reel')
-                  })}
+                  value={typeof newVideo.category === 'string' && newVideo.category ? newVideo.category : (videoCategories[0]?.name || '')}
+                  onChange={e => {
+                    const cat = videoCategories.find((c) => c.name === e.target.value)
+                    setNewVideo({
+                      ...newVideo,
+                      category: e.target.value,
+                      isReel: cat ? cat.isReel : true,
+                    })
+                  }}
                   className="px-4 py-2.5 rounded-xl bg-[#141414] border border-white/10 text-sm text-white"
                 >
-                  <option value="Wedding Demo">Wedding Demo (16:9)</option>
-                  <option value="Wedding Reel">Wedding Reel (9:16)</option>
-                  <option value="Song Reel">Song Reel (9:16)</option>
-                  <option value="Engagement Reel">Engagement Reel (9:16)</option>
-                  <option value="Baby Shower Reel">Baby Shower Reel (9:16)</option>
-                  <option value="Full Event Reel">Full Event Reel (9:16)</option>
+                  {videoCategories.map((c) => (
+                    <option key={c.id} value={c.name}>
+                      {c.name} ({c.isReel ? '9:16' : '16:9'})
+                    </option>
+                  ))}
                 </select>
               </div>
               <button type="submit" className="btn-gold text-xs py-2 px-5">
@@ -330,79 +776,7 @@ export default function AdminDashboard() {
           </div>
         )}
 
-        {/* ── 3. CARDS TAB ── */}
-        {activeTab === 'cards' && (
-          <div className="space-y-8">
-            <div>
-              <h2 className="font-['Playfair_Display'] text-3xl font-bold text-white">Cards Catalogue</h2>
-              <p className="text-sm text-white/50">Add and manage Animated, Normal, and Memorial Death cards.</p>
-            </div>
-
-            <form onSubmit={handleAddCard} className="glass-card p-6 rounded-2xl border border-[#D4AF37]/30 space-y-4">
-              <h3 className="font-bold text-lg text-white flex items-center gap-2">
-                <Plus size={18} className="text-[#D4AF37]" />
-                <span>Add Card Template</span>
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <input
-                  type="text"
-                  required
-                  placeholder="Card Title"
-                  value={newCard.title}
-                  onChange={e => setNewCard({ ...newCard, title: e.target.value })}
-                  className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white"
-                />
-                <input
-                  type="url"
-                  required
-                  placeholder="Preview Image URL"
-                  value={newCard.preview}
-                  onChange={e => setNewCard({ ...newCard, preview: e.target.value })}
-                  className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white"
-                />
-                <input
-                  type="text"
-                  placeholder="Price (e.g. ₹500/set)"
-                  value={newCard.price}
-                  onChange={e => setNewCard({ ...newCard, price: e.target.value })}
-                  className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white"
-                />
-                <select
-                  value={newCard.type}
-                  onChange={e => setNewCard({ ...newCard, type: e.target.value })}
-                  className="px-4 py-2.5 rounded-xl bg-[#141414] border border-white/10 text-sm text-white"
-                >
-                  <option value="Animation">Animation Card</option>
-                  <option value="Normal">Normal Card</option>
-                  <option value="Death">Death Card (Memorial)</option>
-                </select>
-              </div>
-              <button type="submit" className="btn-gold text-xs py-2 px-5">
-                Add Card Design
-              </button>
-            </form>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
-              {cardsList.map(card => (
-                <div key={card.id} className="glass-card rounded-xl overflow-hidden border border-white/10 p-4 space-y-3">
-                  <img src={card.preview} alt={card.title} className="w-full h-44 object-cover rounded-lg" />
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <span className="text-[10px] text-[#D4AF37] font-semibold uppercase">{card.type} Card</span>
-                      <h4 className="text-sm font-bold text-white">{card.title}</h4>
-                      <p className="text-xs text-white/50">{card.price}</p>
-                    </div>
-                    <button onClick={() => handleDeleteCard(card.id)} className="text-red-400 p-1">
-                      <Trash2 size={16} />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* ── 4. SETTINGS & CONTACT TAB ── */}
+        {/* ── 3. SETTINGS & CONTACT TAB ── */}
         {activeTab === 'settings' && (
           <div className="space-y-8 max-w-3xl">
             <div>
@@ -474,7 +848,7 @@ export default function AdminDashboard() {
           </div>
         )}
 
-        {/* ── 5. CLIENT REVIEWS TAB ── */}
+        {/* ── 4. CLIENT REVIEWS TAB ── */}
         {activeTab === 'reviews' && (
           <div className="space-y-8">
             <div>
@@ -544,7 +918,7 @@ export default function AdminDashboard() {
           </div>
         )}
 
-        {/* ── 6. PROCESS & RULES TAB ── */}
+        {/* ── 5. PROCESS & RULES TAB ── */}
         {activeTab === 'workflow' && (
           <div className="space-y-8 max-w-4xl">
             <div>

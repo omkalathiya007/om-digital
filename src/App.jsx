@@ -8,13 +8,12 @@ import SmoothScroll from './components/SmoothScroll'
 import Background3D from './components/Background3D'
 
 // Lazy-load pages so only the current page JS is downloaded
-const Home    = lazy(() => import('./pages/Home'))
+const Home = lazy(() => import('./pages/Home'))
 const Gallery = lazy(() => import('./pages/Gallery'))
-const Cards   = lazy(() => import('./pages/Cards'))
-const About   = lazy(() => import('./pages/About'))
+const About = lazy(() => import('./pages/About'))
 
 // Admin pages
-const AdminLogin     = lazy(() => import('./admin/AdminLogin'))
+const AdminLogin = lazy(() => import('./admin/AdminLogin'))
 const AdminDashboard = lazy(() => import('./admin/AdminDashboard'))
 
 import { useAuth } from './admin/useAuth'
@@ -22,7 +21,7 @@ import { useAuth } from './admin/useAuth'
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth()
   if (loading) return <LoadingSpinner />
-  if (!user)   return <Navigate to="/admin" replace />
+  if (!user) return <Navigate to="/admin" replace />
   return children
 }
 
@@ -48,12 +47,13 @@ export default function App() {
       {/* Page content */}
       <Suspense fallback={<LoadingSpinner />}>
         <Routes>
-          <Route path="/"        element={<Home />} />
+          <Route path="/" element={<Home />} />
           <Route path="/gallery" element={<Gallery />} />
-          <Route path="/cards"   element={<Cards />} />
-          <Route path="/about"   element={<About />} />
+          <Route path="/cards" element={<Navigate to="/" replace />} />
+          <Route path="/cards/*" element={<Navigate to="/" replace />} />
+          <Route path="/about" element={<About />} />
 
-          <Route path="/admin"           element={<AdminLogin />} />
+          <Route path="/admin" element={<AdminLogin />} />
           <Route path="/admin/dashboard" element={
             <ProtectedRoute><AdminDashboard /></ProtectedRoute>
           } />

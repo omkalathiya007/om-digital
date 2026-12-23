@@ -24,7 +24,6 @@ export const SERVICES = [
   { id: 2, icon: '🎵', title: 'Song Shoot',  desc: 'Cinematic music video production with stunning locations.' },
   { id: 3, icon: '💏', title: 'Engagement',  desc: 'Romantic engagement shoots that tell your love story.' },
   { id: 4, icon: '👶', title: 'Baby Shower', desc: 'Joyful baby shower memories captured with warmth and love.' },
-  { id: 5, icon: '🎴', title: 'Invitation Cards', desc: 'Custom animated & printed invitation cards for every occasion.' },
 ]
 
 // ── Gallery Photos (use Unsplash placeholders) ───────────────
@@ -51,19 +50,6 @@ export const VIDEOS = [
   { id:4, category:'Engagement Reel',    title:'Engagement Reel — Anjali & Karan', thumb:'https://images.unsplash.com/photo-1543599538-a6c4f6cc5c05?w=600', youtubeId:'dQw4w9WgXcQ', isReel:true },
   { id:5, category:'Baby Shower Reel',   title:'Baby Shower Reel', thumb:'https://images.unsplash.com/photo-1503454537195-1dcabb73ffb9?w=600', youtubeId:'dQw4w9WgXcQ', isReel:true },
   { id:6, category:'Full Event Reel',    title:'Full Wedding Event — 2024', thumb:'https://images.unsplash.com/photo-1511285560929-80b456fea0bc?w=600', youtubeId:'dQw4w9WgXcQ', isReel:true },
-]
-
-// ── Cards ─────────────────────────────────────────────────────
-export const CARDS = [
-  // Animation Cards
-  { id:1, type:'Animation', title:'Floral Wedding Invitation', preview:'https://images.unsplash.com/photo-1513201099705-a9746072f579?w=600', price:'₹500/set', msg:'Hi! I want to order the Floral Wedding Animation Card.' },
-  { id:2, type:'Animation', title:'Royal Gold Invite',         preview:'https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=600', price:'₹600/set', msg:'Hi! I want to order the Royal Gold Animation Card.' },
-  // Normal Cards
-  { id:3, type:'Normal', title:'Classic Wedding Card',          preview:'https://images.unsplash.com/photo-1522199755839-a2bacb67c546?w=600', price:'₹200/set (print)', msg:'Hi! I want to order the Classic Wedding Normal Card.' },
-  { id:4, type:'Normal', title:'Engagement Invite',             preview:'https://images.unsplash.com/photo-1522673607200-164d1b6ce486?w=600', price:'₹200/set (print)', msg:'Hi! I want to order the Engagement Normal Card.' },
-  // Death Cards
-  { id:5, type:'Death', title:'Remembrance Card (Floral)',      preview:'https://images.unsplash.com/photo-1508193638397-1c4234db14d8?w=600', price:'₹150/card', msg:'Hi, I need a Remembrance Card for a loved one.' },
-  { id:6, type:'Death', title:'Peaceful Farewell Card',         preview:'https://images.unsplash.com/photo-1534841090574-cba2d662b62e?w=600', price:'₹150/card', msg:'Hi, I need a Peaceful Farewell Card.' },
 ]
 
 // ── Reviews ───────────────────────────────────────────────────

@@ -6,6 +6,7 @@ import { ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import SectionHeading from './SectionHeading'
+import { toWebPThumb } from '../lib/videoStore'
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -163,8 +164,8 @@ export default function CoverflowCarousel({
     setTilt({ rx: 0, ry: 0 })
   }
 
-  // Card spacing per breakpoint
-  const xStep = isMobile ? 165 : isTablet ? 210 : 250
+  // Card spacing per breakpoint so neighbors show ~45% of their photo beside the center card
+  const xStep = isMobile ? 185 : isTablet ? 255 : 300
 
   return (
     <section
@@ -198,20 +199,19 @@ export default function CoverflowCarousel({
             onTouchEnd={handleTouchEnd}
             className="relative w-full h-[340px] sm:h-[400px] lg:h-[440px] flex items-center justify-center select-none"
             style={{
-              perspective: reducedMotion ? 'none' : '1200px',
+              perspective: reducedMotion ? 'none' : '1400px',
               transformStyle: 'preserve-3d',
               willChange: sceneRefs ? 'transform, opacity' : undefined,
             }}
           >
-            {/* Soft Gold Radial Glow behind the center card */}
+            {/* Clean faint gold floor line gradient under the carousel (no muddy halo) */}
             <div
               ref={sceneRefs?.glowRef}
               aria-hidden="true"
-              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[300px] sm:w-[380px] h-[380px] sm:h-[440px] rounded-full pointer-events-none"
+              className="absolute left-1/2 bottom-0 -translate-x-1/2 w-[78%] max-w-3xl h-[2px] pointer-events-none rounded-full"
               style={{
                 background:
-                  'radial-gradient(circle, rgba(245,224,157,0.22) 0%, rgba(245,224,157,0.06) 45%, transparent 72%)',
-                willChange: sceneRefs ? 'opacity' : undefined,
+                  'linear-gradient(90deg, transparent 0%, rgba(212,175,55,0.45) 50%, transparent 100%)',
               }}
             />
 
@@ -223,28 +223,40 @@ export default function CoverflowCarousel({
               const maxVisible = isMobile ? 1.3 : isTablet ? 1.5 : 2.5
               const isHidden = absOffset > maxVisible
               const isCenter = Math.round(activeFloat) === idx
+              const isFar = absOffset >= 1.5
 
-              // Scale: 1 at center -> 0.8 at 1 -> 0.65 at 2
+              // Scale: 1 at center -> 0.88 at 1 -> 0.76 at 2
               const scale =
                 absOffset <= 1
-                  ? 1 - absOffset * 0.2
-                  : Math.max(0.65, 0.8 - (absOffset - 1) * 0.15)
+                  ? 1 - absOffset * 0.12
+                  : Math.max(0.76, 0.88 - (absOffset - 1) * 0.12)
 
-              // Opacity: 1 at center -> 0.68 at 1 -> 0.5 at 2
+              // Opacity: 1 center, 0.85 first neighbors, 0.6 far cards
               const opacity = isHidden
                 ? 0
                 : absOffset <= 1
-                  ? 1 - absOffset * 0.32
-                  : Math.max(0.5, 0.68 - (absOffset - 1) * 0.18)
+                  ? 1 - absOffset * 0.15
+                  : Math.max(0.6, 0.85 - (absOffset - 1) * 0.25)
 
-              // Blur: 0 at center -> 1.5px at 1 -> 3px at 2 (disabled for reduced motion)
-              const blurPx = reducedMotion ? 0 : Math.min(3, absOffset * 1.5)
+              // Keep photos sharp: 0 blur on center & first neighbors, 1px only on far cards
+              const filterValue = reducedMotion
+                ? 'none'
+                : isCenter
+                  ? 'brightness(1)'
+                  : isFar
+                    ? 'brightness(0.8) blur(1px)'
+                    : 'brightness(0.8)'
 
-              // 3D rotation & depth (disabled for reduced motion)
-              const rotateY = reducedMotion ? 0 : Math.max(-28, Math.min(28, -offset * 25))
-              const translateZ = reducedMotion ? 0 : -absOffset * 120
+              // Consistent 3D angles: ~28deg on first neighbors, ~40deg on far cards
+              const absRotate =
+                absOffset <= 1
+                  ? absOffset * 28
+                  : Math.min(40, 28 + (absOffset - 1) * 12)
+              const rotateY = reducedMotion ? 0 : (offset > 0 ? -absRotate : absRotate)
+              const translateZ = reducedMotion ? 0 : -absOffset * 140
               const translateX = offset * xStep
-              const zIndex = Math.round(30 - absOffset * 10)
+              // Strict stacking: center always on top, then first neighbors, then far cards
+              const zIndex = Math.round(50 - absOffset * 15)
 
               return (
                 <div
@@ -262,52 +274,77 @@ export default function CoverflowCarousel({
                       goToIndex(idx)
                     }
                   }}
-                  className={`absolute w-[230px] sm:w-[275px] lg:w-[310px] aspect-[3/4] rounded-[24px] overflow-hidden bg-[#161616] will-change-transform ${isCenter ? 'cursor-default' : 'cursor-pointer'
+                  className={`absolute w-[230px] sm:w-[275px] lg:w-[310px] aspect-[3/4] rounded-[24px] overflow-hidden bg-[#101010] will-change-transform ${isCenter ? 'cursor-default' : 'cursor-pointer'
                     }`}
                   style={{
                     zIndex,
                     opacity,
                     pointerEvents: isHidden ? 'none' : 'auto',
-                    filter: blurPx > 0.05 ? `blur(${blurPx.toFixed(2)}px)` : 'none',
                     transform: `translate3d(${translateX}px, 0, ${translateZ}px) scale(${scale}) rotateY(${rotateY}deg) ${isCenter && !reducedMotion
                       ? `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`
                       : ''
                       }`,
                     transition:
-                      isMobile || reducedMotion
-                        ? 'transform 0.45s cubic-bezier(0.22,1,0.36,1), opacity 0.4s ease, filter 0.4s ease'
-                        : 'box-shadow 0.3s ease, border-color 0.3s ease',
+                      'transform 0.6s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1)',
                     border: isCenter
-                      ? '1.5px solid rgba(245, 224, 157, 0.8)'
-                      : '1px solid rgba(245, 224, 157, 0.25)',
+                      ? '1px solid #D4AF37'
+                      : '1px solid rgba(212, 175, 55, 0.22)',
                     boxShadow: isCenter
-                      ? '0 25px 60px rgba(0, 0, 0, 0.75), 0 0 40px rgba(245, 224, 157, 0.16)'
-                      : '0 15px 35px rgba(0, 0, 0, 0.6)',
+                      ? '0 20px 40px -20px rgba(0,0,0,0.6), 0 0 30px rgba(212,175,55,0.25)'
+                      : '0 20px 40px -20px rgba(0,0,0,0.6)',
+                    backfaceVisibility: 'hidden',
+                    WebkitBackfaceVisibility: 'hidden',
                   }}
                 >
                   <img
-                    src={photo.url}
+                    src={toWebPThumb(photo.url, 960)}
                     alt={photo.alt}
-                    width={600}
-                    height={800}
+                    width={960}
+                    height={1280}
                     loading="lazy"
+                    decoding="async"
                     onLoad={() => {
                       onImageLoad?.()
                       if (!disableScrollPin && !isMobile && !reducedMotion) {
                         ScrollTrigger.refresh()
                       }
                     }}
-                    className="w-full h-full object-cover"
+                    style={{
+                      filter: filterValue,
+                      imageRendering: 'auto',
+                    }}
+                    className="w-full h-full object-cover rounded-[24px]"
                     draggable={false}
                   />
 
-                  {/* Bottom dark gradient + badge + title */}
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#0A0A0A] via-[#0A0A0A]/35 to-transparent flex items-end p-5 sm:p-6">
+                  {/* Light bottom-only gradient (no dark overlay over the photo) */}
+                  <div
+                    className="absolute inset-x-0 bottom-0 h-[42%] pointer-events-none"
+                    style={{
+                      background:
+                        'linear-gradient(to top, rgba(16,16,16,0.75) 0%, transparent 100%)',
+                    }}
+                  />
+
+                  {/* Badge & title — visible ONLY on center card to keep text sharp */}
+                  <div
+                    className="absolute inset-x-0 bottom-0 flex items-end p-5 sm:p-6 pointer-events-none"
+                    style={{
+                      opacity: isCenter ? 1 : 0,
+                      transition: 'opacity 0.35s ease',
+                    }}
+                  >
                     <div className="text-left">
-                      <span className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-[#F5E09D] text-[#0A0A0A] uppercase tracking-wider mb-2">
+                      <span
+                        className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-[#D4AF37] text-[#101010] uppercase tracking-wider mb-2"
+                        style={{ textShadow: 'none' }}
+                      >
                         {photo.category}
                       </span>
-                      <h3 className="font-['Playfair_Display'] text-xl sm:text-2xl font-bold text-[#F5F1E8] leading-snug">
+                      <h3
+                        className="font-['Playfair_Display'] text-xl sm:text-2xl font-bold text-[#FFFFF0] leading-snug"
+                        style={{ textShadow: '0 2px 10px rgba(0,0,0,0.7)' }}
+                      >
                         {photo.alt}
                       </h3>
                     </div>

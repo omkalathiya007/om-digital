@@ -47,7 +47,7 @@ export default function Footer() {
               </span>
             </Link>
             <p className="text-sm sm:text-base text-[#A8A29A] leading-relaxed">
-              {BUSINESS.tagline}. Making your milestone moments timeless through master-crafted photography, cinematic videography, and bespoke invitation cards.
+              {BUSINESS.tagline}. Making your milestone moments timeless through master-crafted photography and cinematic videography.
             </p>
             <div className="flex gap-4 pt-2">
               <a href={BUSINESS.instagram} target="_blank" rel="noreferrer" className="w-10 h-10 rounded-full bg-[#161616] border border-[#F5E09D]/20 flex items-center justify-center text-[#A8A29A] hover:text-[#F5E09D] hover:border-[#F5E09D]/60 transition-colors">
@@ -68,7 +68,6 @@ export default function Footer() {
             <ul className="space-y-2.5 text-sm sm:text-base">
               <li><Link to="/" className="hover:text-[#F5E09D] transition-colors">Home</Link></li>
               <li><Link to="/gallery" className="hover:text-[#F5E09D] transition-colors">Photo & Video Gallery</Link></li>
-              <li><Link to="/cards" className="hover:text-[#F5E09D] transition-colors">Invitation & Memorial Cards</Link></li>
               <li><Link to="/about" className="hover:text-[#F5E09D] transition-colors">About & Process</Link></li>
               <li><Link to="/about#rules" className="hover:text-[#F5E09D] transition-colors">Rules & Regulations</Link></li>
             </ul>
@@ -82,7 +81,6 @@ export default function Footer() {
               <li>Song & Music Video Shoot</li>
               <li>Engagement & Pre-Wedding</li>
               <li>Baby Shower & Maternity</li>
-              <li>Custom Digital & Printed Cards</li>
             </ul>
           </div>
 

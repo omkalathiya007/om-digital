@@ -73,7 +73,7 @@ export default function About() {
               </h1>
 
               <p className="text-[#A8A29A] text-base sm:text-lg leading-relaxed">
-                Welcome to <strong className="text-[#F5F1E8]">OM DIGITAL</strong>. With years of experience behind high-end lenses and lighting rigs, we specialize in telling stories that words cannot express. Whether it is the tearful joy of a bride, the high-energy beats of a music video shoot, or the serenity of an invitation card, we pour passion into every frame.
+                Welcome to <strong className="text-[#F5F1E8]">OM DIGITAL</strong>. With years of experience behind high-end lenses and lighting rigs, we specialize in telling stories that words cannot express. Whether it is the tearful joy of a bride or the high-energy beats of a music video shoot, we pour passion into every frame.
               </p>
 
               <p className="text-[#A8A29A] text-base sm:text-lg leading-relaxed">

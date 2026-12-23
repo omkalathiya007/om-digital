@@ -281,7 +281,6 @@ export default function Home() {
                           <option value="Song Shoot">Song / Music Video Shoot</option>
                           <option value="Engagement">Engagement / Pre-Wedding</option>
                           <option value="Baby Shower">Baby Shower / Maternity</option>
-                          <option value="Invitation Cards">Custom Invitation Cards</option>
                           <option value="Other">Other Event</option>
                         </select>
                       </div>
