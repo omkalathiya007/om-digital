@@ -19,6 +19,12 @@ export default function AdminLogin() {
     setLoading(true)
 
     try {
+      if (!import.meta.env.VITE_SUPABASE_URL || !import.meta.env.VITE_SUPABASE_ANON_KEY) {
+        throw new Error(
+          'Supabase environment variables (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY) are missing in this deployment. Add them in Vercel Project Settings → Environment Variables and redeploy.'
+        )
+      }
+
       const { data, error } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password: password.trim(),
@@ -29,7 +35,13 @@ export default function AdminLogin() {
       }
 
       if (data?.user) {
-        // Successful login — redirect to dashboard
+        const { data: isAdmin, error: adminErr } = await supabase.rpc('is_admin')
+        if (adminErr || !isAdmin) {
+          await supabase.auth.signOut()
+          setErrorMsg('Access denied: this account is not authorized as an admin.')
+          return
+        }
+        // Successful admin login — redirect to dashboard
         navigate('/admin/dashboard')
       }
     } catch (err) {

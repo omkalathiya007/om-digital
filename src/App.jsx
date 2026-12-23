@@ -19,9 +19,9 @@ const AdminDashboard = lazy(() => import('./admin/AdminDashboard'))
 import { useAuth } from './admin/useAuth'
 
 function ProtectedRoute({ children }) {
-  const { user, loading } = useAuth()
+  const { user, isAdmin, loading } = useAuth()
   if (loading) return <LoadingSpinner />
-  if (!user) return <Navigate to="/admin" replace />
+  if (!user || !isAdmin) return <Navigate to="/admin" replace />
   return children
 }
 
