@@ -1,0 +1,242 @@
+/* =============================================================
+   src/index.css — Global styles & design tokens for OM DIGITAL
+   60% bg (#0A0A0A) · 30% surfaces (#161616) · 10% accents (#F5E09D / #219E10)
+   All page section backgrounds are semi-transparent so the
+   fixed 3D canvas shows through cleanly.
+   ============================================================= */
+
+@import "tailwindcss";
+
+/* ---------- CSS Custom Properties (Design Tokens) ---------- */
+:root {
+  /* 60% — Dominant background */
+  --bg: #0A0A0A;
+
+  /* 30% — Card / section surfaces */
+  --bg-card: #161616;
+  --bg-card-glass: rgba(22, 22, 22, 0.72);
+
+  /* 10% — Accent split: primary (headings, lines, 3D) & secondary (WhatsApp, success) */
+  --accent: #F5E09D;
+  --accent-hover: #f9edb6;
+  --accent-dark: #c8b56e;
+  --green: #219E10;
+  --green-hover: #1a7f0c;
+
+  /* Typography */
+  --text: #F5F1E8;
+  --text-muted: #A8A29A;
+
+  /* Border */
+  --border: rgba(245, 224, 157, 0.22);
+}
+
+/* ---------- Base layer (unlayered * margin/padding reset breaks Tailwind v4 utilities) ---------- */
+@layer base {
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    min-height: 100%;
+    margin: 0;
+    padding: 0;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    overflow-x: clip;
+  }
+
+  body {
+    display: block;
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: 'Poppins', sans-serif;
+    font-weight: 400;
+    font-size: clamp(1rem, 0.25vw + 0.95rem, 1.125rem);
+    line-height: 1.6;
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  #root {
+    max-width: none;
+    text-align: left;
+    background: transparent;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5 {
+    font-family: 'Playfair Display', serif;
+    line-height: 1.15;
+    color: var(--text);
+  }
+}
+
+/* ---------- Cream-gold gradient text utility ---------- */
+.gold-text {
+  background: linear-gradient(135deg, var(--accent), var(--accent-hover));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* ---------- Glassmorphism card — semi-transparent so 3D peeks through ---------- */
+.glass-card {
+  background: var(--bg-card-glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+}
+
+/* ---------- Primary accent button (cream-gold, dark text) ---------- */
+.btn-gold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.625rem;
+  min-height: 48px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-hover));
+  color: #0A0A0A;
+  font-weight: 600;
+  font-size: 1rem;
+  font-family: 'Poppins', sans-serif;
+  padding: 0.875rem 2rem;
+  border-radius: 9999px;
+  border: none;
+  cursor: pointer;
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+
+.btn-gold:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 25px rgba(245, 224, 157, 0.35);
+}
+
+/* ---------- Green CTA button (WhatsApp / success, dark text) ---------- */
+.btn-green {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.625rem;
+  min-height: 48px;
+  background: var(--green);
+  color: #0A0A0A;
+  font-weight: 600;
+  font-size: 1rem;
+  font-family: 'Poppins', sans-serif;
+  padding: 0.875rem 2rem;
+  border-radius: 9999px;
+  border: none;
+  cursor: pointer;
+  transition: transform 0.2s, box-shadow 0.2s, background 0.2s;
+}
+
+.btn-green:hover {
+  background: var(--green-hover);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 25px rgba(33, 158, 16, 0.35);
+}
+
+/* ---------- Ghost / outline button ---------- */
+.btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.625rem;
+  min-height: 48px;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 500;
+  font-size: 1rem;
+  font-family: 'Poppins', sans-serif;
+  padding: 0.875rem 2rem;
+  border-radius: 9999px;
+  border: 1px solid var(--accent);
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s;
+}
+
+.btn-ghost:hover {
+  background: var(--accent);
+  color: #0A0A0A;
+}
+
+/* ---------- Scrollbar ---------- */
+::-webkit-scrollbar {
+  width: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--accent-dark);
+  border-radius: 3px;
+}
+
+/* ---------- Masonry grid for gallery ---------- */
+.masonry {
+  columns: 2;
+  column-gap: 0.75rem;
+}
+
+@media (min-width: 640px) {
+  .masonry {
+    columns: 3;
+  }
+}
+
+@media (min-width: 1024px) {
+  .masonry {
+    columns: 4;
+  }
+}
+
+.masonry-item {
+  break-inside: avoid;
+  margin-bottom: 0.75rem;
+}
+
+/* ---------- 9:16 reel container ---------- */
+.reel-container {
+  position: relative;
+  padding-top: 177.78%;
+  overflow: hidden;
+  border-radius: 1rem;
+}
+
+.reel-container>* {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* ---------- Lightbox overlay ---------- */
+.lightbox-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 10, 10, 0.94);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ---------- 3D tilt helper ---------- */
+.tilt-card {
+  transform-style: preserve-3d;
+}
