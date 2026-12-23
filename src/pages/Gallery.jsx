@@ -1,16 +1,16 @@
-// src/pages/Gallery.jsx — Dual department gallery with Staggered Scroll Animations
+// src/pages/Gallery.jsx — Dual department gallery with reusable 3D Bookshelf
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
+import gsap from 'gsap'
+import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import {
-  Camera, Video, Play, X, Eye, Film, ArrowUp, ChevronLeft, ChevronRight, Clock
   Camera, Video, Play, X, Eye, Film, ArrowUp, ChevronLeft, ChevronRight, Clock, ZoomIn, ZoomOut
 } from 'lucide-react'
 import SectionHeading from '../components/SectionHeading'
-import TiltCard from '../components/TiltCard'
 import Bookshelf3D from '../components/Bookshelf3D'
 import Footer from '../components/Footer'
-import { PHOTOS } from '../data/sampleData'
+import { scrollToTarget } from '../components/SmoothScroll'
 import {
   getPhotoCategories,
   getStoredPhotos,
@@ -30,18 +30,21 @@ import {
   getVideoCountLabel,
 } from '../lib/videoStore'
 
-const PHOTO_CATEGORIES = ['All', 'Wedding', 'Song Shoot', 'Engagement', 'Couple', 'Baby Shower']
-const VIDEOS_PAGE_SIZE = 60
-const PHOTOS_PAGE_SIZE = 200
+const BATCH_SIZE = 24
+
+function toSlug(value) {
+  const slug = String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return slug || 'default'
+}
 
 export default function Gallery() {
   const [searchParams] = useSearchParams()
   const initialCat = searchParams.get('category')
-  const matchedCat = PHOTO_CATEGORIES.find(
-    (c) => c.toLowerCase() === (initialCat || '').toLowerCase()
-  )
   const [department, setDepartment] = useState('photo')
-  const [photoCat, setPhotoCat] = useState(matchedCat || 'All')
 
   // Dynamic photo categories & photos (synced with Admin Dashboard via photoStore)
   const [photoCategories, setPhotoCategories] = useState(getPhotoCategories)
@@ -52,7 +55,16 @@ export default function Gallery() {
     const found = cats.findIndex((c) => c.name.toLowerCase() === initialCat.toLowerCase())
     return found >= 0 ? found : 0
   })
-  const [photoPage, setPhotoPage] = useState(1)
+  const [selectedPhotoCategoryId, setSelectedPhotoCategoryId] = useState(() => {
+    if (initialCat) {
+      const cats = getPhotoCategories()
+      const found = cats.find((c) => c.name.toLowerCase() === initialCat.toLowerCase())
+      if (found) return found.id
+    }
+    return 'all'
+  })
+  const [visiblePhotoCount, setVisiblePhotoCount] = useState(BATCH_SIZE)
+  const [lightboxPhoto, setLightboxPhoto] = useState(null)
   const [lightboxZoomed, setLightboxZoomed] = useState(false)
   const lightboxTouchStartXRef = useRef(null)
   const photoAlbumRef = useRef(null)
@@ -61,11 +73,18 @@ export default function Gallery() {
   const [videoCategories, setVideoCategories] = useState(getVideoCategories)
   const [allVideos, setAllVideos] = useState(getStoredVideos)
   const [activeVideoCatIdx, setActiveVideoCatIdx] = useState(0)
-  const [videoPage, setVideoPage] = useState(1)
-
-  const [lightboxPhoto, setLightboxPhoto] = useState(null)
+  const [selectedVideoCategoryId, setSelectedVideoCategoryId] = useState('all')
+  const [visibleVideoCount, setVisibleVideoCount] = useState(BATCH_SIZE)
   const [activeVideo, setActiveVideo] = useState(null)
   const videoGridRef = useRef(null)
+  const [toastMessage, setToastMessage] = useState('')
+  const toastTimerRef = useRef(null)
+
+  const showGoldToast = useCallback((msg) => {
+    setToastMessage(msg)
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = window.setTimeout(() => setToastMessage(''), 3000)
+  }, [])
 
   useEffect(() => {
     return subscribePhotoStore(() => {
@@ -81,7 +100,23 @@ export default function Gallery() {
     })
   }, [])
 
-  // Keep activePhotoCatIdx valid when categories are removed in Admin
+  // Reset both departments to "All" when switching tabs & refresh ScrollTrigger
+  const handleSwitchDepartment = useCallback((nextDept) => {
+    setDepartment(nextDept)
+    setSelectedPhotoCategoryId('all')
+    setSelectedVideoCategoryId('all')
+    setVisiblePhotoCount(BATCH_SIZE)
+    setVisibleVideoCount(BATCH_SIZE)
+  }, [])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      ScrollTrigger.refresh()
+    }, 260)
+    return () => window.clearTimeout(timer)
+  }, [department])
+
+  // ────────────────── PHOTO DEPARTMENT DATA ──────────────────
   const safePhotoCatIdx = useMemo(() => {
     if (photoCategories.length === 0) return 0
     return Math.min(Math.max(activePhotoCatIdx, 0), photoCategories.length - 1)
@@ -103,37 +138,96 @@ export default function Gallery() {
     })
   }, [photoCategories, allPhotos])
 
-  const activePhotoCategory = photoCategories[safePhotoCatIdx] || null
+  const isAllPhotos = selectedPhotoCategoryId === 'all'
+
+  const activePhotoCategory = useMemo(() => {
+    if (isAllPhotos || photoCategories.length === 0) return null
+    return (
+      photoCategories.find((c) => String(c.id) === String(selectedPhotoCategoryId)) || null
+    )
+  }, [isAllPhotos, photoCategories, selectedPhotoCategoryId])
+
+  const selectedPhotoCatIdx = useMemo(() => {
+    if (!activePhotoCategory) return safePhotoCatIdx
+    const idx = photoCategories.findIndex((c) => String(c.id) === String(activePhotoCategory.id))
+    return idx >= 0 ? idx : safePhotoCatIdx
+  }, [photoCategories, activePhotoCategory, safePhotoCatIdx])
+
+  // Preload first 8 thumbnails of a photo category on book open or hover
+  const preloadPhotoCategory = useCallback(
+    (cat) => {
+      if (!cat) return
+      const catPhotos = allPhotos.filter((p) => photoBelongsToCategory(p, cat)).slice(0, 8)
+      catPhotos.forEach((p) => {
+        if (!p.url) return
+        const img = new Image()
+        img.src = toWebPThumb(p.url, 400)
+      })
+    },
+    [allPhotos]
+  )
+
+  useEffect(() => {
+    if (department !== 'photo') return
+    preloadPhotoCategory(photoCategories[safePhotoCatIdx])
+  }, [department, safePhotoCatIdx, photoCategories, preloadPhotoCategory])
 
   const filteredPhotos = useMemo(() => {
-    if (!activePhotoCategory) return []
+    if (isAllPhotos) return allPhotos
+    if (!activePhotoCategory) return allPhotos
     return allPhotos.filter((p) => photoBelongsToCategory(p, activePhotoCategory))
-  }, [allPhotos, activePhotoCategory])
+  }, [isAllPhotos, allPhotos, activePhotoCategory])
 
-  const totalPhotoPages = Math.max(1, Math.ceil(filteredPhotos.length / PHOTOS_PAGE_SIZE))
-  const safePhotoPage = Math.min(photoPage, totalPhotoPages)
   const paginatedPhotos = useMemo(() => {
-    const start = (safePhotoPage - 1) * PHOTOS_PAGE_SIZE
-    return filteredPhotos.slice(start, start + PHOTOS_PAGE_SIZE)
-  }, [filteredPhotos, safePhotoPage])
+    return filteredPhotos.slice(0, visiblePhotoCount)
+  }, [filteredPhotos, visiblePhotoCount])
+  const remainingPhotos = Math.max(0, filteredPhotos.length - paginatedPhotos.length)
 
-  const handleSelectPhotoCategory = useCallback((idx) => {
-    setActivePhotoCatIdx(idx)
-    setPhotoPage(1)
-  }, [])
-
-  const scrollToPhotoAlbum = useCallback(() => {
-    if (photoAlbumRef.current) {
-      photoAlbumRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const handleSelectPhotoCategory = useCallback((idx, categoryId) => {
+    if (typeof idx === 'number' && idx >= 0) {
+      setActivePhotoCatIdx(idx)
+    }
+    if (categoryId) {
+      setSelectedPhotoCategoryId(categoryId)
+      setVisiblePhotoCount(BATCH_SIZE)
     }
   }, [])
+
+  const scrollToPhotoAlbum = useCallback(
+    (categoryId) => {
+      const targetId = `album-${toSlug(categoryId || activePhotoCategory?.id)}`
+      const targetEl = document.getElementById(targetId) || photoAlbumRef.current
+      if (!targetEl) {
+        console.warn('Album not available for category:', categoryId)
+        showGoldToast('Album not available')
+        return
+      }
+      ScrollTrigger.refresh()
+      window.requestAnimationFrame(() => {
+        if (!scrollToTarget(targetEl, -80, true)) {
+          console.warn('Album not available for category:', categoryId)
+          showGoldToast('Album not available')
+          return
+        }
+        if (photoAlbumRef.current) {
+          gsap.fromTo(
+            photoAlbumRef.current,
+            { opacity: 0, y: 24 },
+            { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out', clearProps: 'transform,opacity' }
+          )
+        }
+      })
+    },
+    [activePhotoCategory, showGoldToast]
+  )
 
   const scrollBackToPhotoShelf = useCallback(() => {
-    const shelf = document.getElementById('photo-bookshelf')
-    if (shelf) {
-      shelf.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    }
-  }, [])
+    window.dispatchEvent(
+      new CustomEvent('om-bookshelf-return', {
+        detail: { shelfId: 'photo-bookshelf', index: selectedPhotoCatIdx },
+      })
+    )
+  }, [selectedPhotoCatIdx])
 
   // Lightbox navigation (prev / next / zoom / keyboard / swipe)
   const activePhotoIdx = lightboxPhoto
@@ -170,7 +264,7 @@ export default function Gallery() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [lightboxPhoto, goPrevPhoto, goNextPhoto])
 
-  // Keep activeVideoCatIdx valid when categories are removed in Admin
+  // ────────────────── VIDEO DEPARTMENT DATA ──────────────────
   const safeVideoCatIdx = useMemo(() => {
     if (videoCategories.length === 0) return 0
     return Math.min(Math.max(activeVideoCatIdx, 0), videoCategories.length - 1)
@@ -193,41 +287,115 @@ export default function Gallery() {
     })
   }, [videoCategories, allVideos])
 
-  const activeCategory = videoCategories[safeVideoCatIdx] || null
+  const isAllVideos = selectedVideoCategoryId === 'all'
 
-  const filteredPhotos = photoCat === 'All'
-    ? PHOTOS
-    : PHOTOS.filter(p => p.category.toLowerCase() === photoCat.toLowerCase())
+  const activeCategory = useMemo(() => {
+    if (isAllVideos || videoCategories.length === 0) return null
+    return (
+      videoCategories.find((c) => String(c.id) === String(selectedVideoCategoryId)) || null
+    )
+  }, [isAllVideos, videoCategories, selectedVideoCategoryId])
+
+  const selectedVideoCatIdx = useMemo(() => {
+    if (!activeCategory) return safeVideoCatIdx
+    const idx = videoCategories.findIndex((c) => String(c.id) === String(activeCategory.id))
+    return idx >= 0 ? idx : safeVideoCatIdx
+  }, [videoCategories, activeCategory, safeVideoCatIdx])
+
+  // Preload first 6 thumbnails of a video category on book open or hover
+  const preloadVideoCategory = useCallback(
+    (cat) => {
+      if (!cat) return
+      const catVideos = allVideos.filter((v) => videoBelongsToCategory(v, cat)).slice(0, 6)
+      catVideos.forEach((v) => {
+        if (!v.thumb) return
+        const img = new Image()
+        img.src = toWebPThumb(v.thumb, 640)
+      })
+    },
+    [allVideos]
+  )
+
+  useEffect(() => {
+    if (department !== 'video') return
+    preloadVideoCategory(videoCategories[safeVideoCatIdx])
+  }, [department, safeVideoCatIdx, videoCategories, preloadVideoCategory])
 
   const filteredVideos = useMemo(() => {
-    if (!activeCategory) return []
+    if (isAllVideos) return allVideos
+    if (!activeCategory) return allVideos
     return allVideos.filter((v) => videoBelongsToCategory(v, activeCategory))
-  }, [allVideos, activeCategory])
+  }, [isAllVideos, allVideos, activeCategory])
 
-  const totalVideoPages = Math.max(1, Math.ceil(filteredVideos.length / VIDEOS_PAGE_SIZE))
-  const safeVideoPage = Math.min(videoPage, totalVideoPages)
   const paginatedVideos = useMemo(() => {
-    const start = (safeVideoPage - 1) * VIDEOS_PAGE_SIZE
-    return filteredVideos.slice(start, start + VIDEOS_PAGE_SIZE)
-  }, [filteredVideos, safeVideoPage])
+    return filteredVideos.slice(0, visibleVideoCount)
+  }, [filteredVideos, visibleVideoCount])
+  const remainingVideos = Math.max(0, filteredVideos.length - paginatedVideos.length)
 
-  const handleSelectVideoCategory = useCallback((idx) => {
-    setActiveVideoCatIdx(idx)
-    setVideoPage(1)
-  }, [])
+  // Resolve whether a video is a 9:16 reel based on its category or item flag
+  const isVideoReel = useCallback(
+    (vid) => {
+      if (activeCategory) return Boolean(activeCategory.isReel)
+      const matchedCat = videoCategories.find((c) => videoBelongsToCategory(vid, c))
+      return matchedCat ? Boolean(matchedCat.isReel) : Boolean(vid.isReel)
+    },
+    [activeCategory, videoCategories]
+  )
 
-  const scrollToVideoGrid = useCallback(() => {
-    if (videoGridRef.current) {
-      videoGridRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const demoVideos = useMemo(
+    () => paginatedVideos.filter((v) => !isVideoReel(v)),
+    [paginatedVideos, isVideoReel]
+  )
+  const reelVideos = useMemo(
+    () => paginatedVideos.filter((v) => isVideoReel(v)),
+    [paginatedVideos, isVideoReel]
+  )
+
+  const handleSelectVideoCategory = useCallback((idx, categoryId) => {
+    if (typeof idx === 'number' && idx >= 0) {
+      setActiveVideoCatIdx(idx)
+    }
+    if (categoryId) {
+      setSelectedVideoCategoryId(categoryId)
+      setVisibleVideoCount(BATCH_SIZE)
     }
   }, [])
+
+  const scrollToVideoGrid = useCallback(
+    (categoryId) => {
+      const targetId = `videos-${toSlug(categoryId || activeCategory?.id)}`
+      const targetEl = document.getElementById(targetId) || videoGridRef.current
+      if (!targetEl) {
+        console.warn('Album not available for category:', categoryId)
+        showGoldToast('Album not available')
+        return
+      }
+      ScrollTrigger.refresh()
+      window.requestAnimationFrame(() => {
+        if (!scrollToTarget(targetEl, -80, true)) {
+          console.warn('Album not available for category:', categoryId)
+          showGoldToast('Album not available')
+          return
+        }
+        if (videoGridRef.current) {
+          gsap.fromTo(
+            videoGridRef.current,
+            { opacity: 0, y: 24 },
+            { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out', clearProps: 'transform,opacity' }
+          )
+        }
+      })
+    },
+    [activeCategory, showGoldToast]
+  )
 
   const scrollBackToShelf = useCallback(() => {
-    const shelf = document.getElementById('video-bookshelf')
-    if (shelf) {
-      shelf.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    }
-  }, [])
+    window.dispatchEvent(
+      new CustomEvent('om-bookshelf-return', {
+        detail: { shelfId: 'video-bookshelf', index: selectedVideoCatIdx },
+      })
+    )
+  }, [selectedVideoCatIdx])
 
   // Video modal navigation (prev / next within current category)
   const activeVideoIdx = activeVideo
@@ -246,7 +414,6 @@ export default function Gallery() {
     setActiveVideo(filteredVideos[nextIdx])
   }, [filteredVideos, activeVideoIdx])
 
-  // Close modal on Escape & support Arrow keys when video modal is open
   useEffect(() => {
     if (!activeVideo) return
     const onKeyDown = (e) => {
@@ -265,40 +432,48 @@ export default function Gallery() {
   return (
     <div style={{ color: 'var(--text)' }} className="w-full bg-transparent min-h-screen pt-28">
       <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 md:py-16">
-
-        {/* Header with Title */}
+        {/* Header with Title & Department Switcher */}
         <div className="text-center mb-12">
           <SectionHeading
             title="Portfolio & Productions"
             subtitle="Explore our finest photography collections and high-definition cinematic films & vertical reels."
           />
 
-          {/* Department Switcher Pill */}
           <div
-            style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)' }}
+            style={{ backgroundColor: '#242424', borderColor: 'rgba(212, 175, 55, 0.25)' }}
             className="inline-flex p-1.5 rounded-full border backdrop-blur-md"
           >
             <button
-              onClick={() => setDepartment('photo')}
+              type="button"
+              onClick={() => handleSwitchDepartment('photo')}
               style={
                 department === 'photo'
-                  ? { background: 'var(--gold-gradient)', color: 'var(--bg)', boxShadow: '0 8px 24px var(--glow)' }
-                  : { color: 'var(--champagne)' }
+                  ? {
+                      background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
+                      color: '#101010',
+                      boxShadow: '0 8px 24px rgba(212, 175, 55, 0.35)',
+                    }
+                  : { color: '#F5E6BE' }
               }
-              className="flex items-center gap-2 px-6 py-3 rounded-full text-sm sm:text-base font-semibold transition-all cursor-pointer"
+              className="flex items-center gap-2 px-5 sm:px-6 py-3 rounded-full text-sm sm:text-base font-semibold transition-colors cursor-pointer"
             >
               <Camera size={20} />
               <span>Photo Department</span>
             </button>
 
             <button
-              onClick={() => setDepartment('video')}
+              type="button"
+              onClick={() => handleSwitchDepartment('video')}
               style={
                 department === 'video'
-                  ? { background: 'var(--gold-gradient)', color: 'var(--bg)', boxShadow: '0 8px 24px var(--glow)' }
-                  : { color: 'var(--champagne)' }
+                  ? {
+                      background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
+                      color: '#101010',
+                      boxShadow: '0 8px 24px rgba(212, 175, 55, 0.35)',
+                    }
+                  : { color: '#F5E6BE' }
               }
-              className="flex items-center gap-2 px-6 py-3 rounded-full text-sm sm:text-base font-semibold transition-all cursor-pointer"
+              className="flex items-center gap-2 px-5 sm:px-6 py-3 rounded-full text-sm sm:text-base font-semibold transition-colors cursor-pointer"
             >
               <Video size={20} />
               <span>Video Department</span>
@@ -306,568 +481,788 @@ export default function Gallery() {
           </div>
         </div>
 
-        {/* ────────────────── PHOTO DEPARTMENT ────────────────── */}
-        {department === 'photo' && (
-          <div className="bg-transparent space-y-12">
-            {/* Scroll-driven 3D Photo Bookshelf (global Luxury theme, transparent bg) */}
-            <div className="-mx-4 sm:-mx-6 lg:-mx-8">
-              <Bookshelf3D
-                id="photo-bookshelf"
-                title="PHOTO COLLECTIONS"
-                subtitle="Scroll or tap a book to open an album"
-                items={photoBookshelfItems}
-                activeIndex={safePhotoCatIdx}
-                onActiveChange={handleSelectPhotoCategory}
-                onOpenAction={(_, idx) => {
-                  handleSelectPhotoCategory(idx)
-                  scrollToPhotoAlbum()
-                }}
-                showPlayIcon={false}
-                showFormatBadge={false}
-                ctaLabel="Open Album"
-                desktopHeight={460}
-              />
-            </div>
-
-            {/* Album View Section below the bookshelf */}
-            <section
-              id="photo-album-section"
-              ref={photoAlbumRef}
-              className="pt-8 pb-8 scroll-mt-28 bg-transparent"
+        {/* Simple fade on tab switch; mode="wait" ensures old Bookshelf3D triggers revert before new mounts */}
+        <AnimatePresence
+          mode="wait"
+          onExitComplete={() => {
+            ScrollTrigger.refresh()
+          }}
+        >
+          {department === 'photo' ? (
+            <motion.div
+              key="photo-department"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.22 }}
+              className="bg-transparent space-y-12"
             >
-              {/* Heading with category name, photo count, and Back to shelf button */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-                <div>
-                  <span style={{ color: 'var(--gold)' }} className="text-xs font-['Poppins'] uppercase tracking-[0.25em] font-semibold">
-                    Photo Album
-                  </span>
-                  <h3 style={{ color: 'var(--champagne)' }} className="font-['Playfair_Display'] text-2xl sm:text-3xl font-bold mt-1">
-                    {activePhotoCategory ? activePhotoCategory.name : 'Album'}
-                  </h3>
-                  <p style={{ color: 'var(--text)', opacity: 0.7 }} className="text-sm font-['Poppins'] mt-0.5">
-                    {getPhotoCountLabel(filteredPhotos.length)}
-                  </p>
-                </div>
+              {/* Reusable 3D Photo Bookshelf */}
+              <div className="-mx-4 sm:-mx-6 lg:-mx-8">
+                <Bookshelf3D
+                  id="photo-bookshelf"
+                  title="PHOTO COLLECTIONS"
+                  subtitle="Scroll or tap a book to open an album"
+                  items={photoBookshelfItems}
+                  activeIndex={safePhotoCatIdx}
+                  onActiveChange={(idx) => setActivePhotoCatIdx(idx)}
+                  onBookHover={(_, idx) => preloadPhotoCategory(photoCategories[idx])}
+                  onOpenAction={(item, idx, categoryId) => {
+                    const resolvedId = categoryId || item?.id
+                    const matchedIdx = photoCategories.findIndex(
+                      (c) => String(c.id) === String(resolvedId)
+                    )
+                    const nextIdx = matchedIdx >= 0 ? matchedIdx : idx
+                    handleSelectPhotoCategory(nextIdx, resolvedId)
+                    scrollToPhotoAlbum(resolvedId)
+                  }}
+                  showPlayIcon={false}
+                  showFormatBadge={false}
+                  ctaLabel="Open Album"
+                  desktopHeight={480}
+                />
+              </div>
 
-                <button
-                  type="button"
-                  onClick={scrollBackToPhotoShelf}
-                  style={{ borderColor: 'var(--border)', color: 'var(--champagne)', backgroundColor: 'transparent' }}
-                  className="inline-flex items-center gap-2 self-start sm:self-auto px-5 py-2.5 rounded-full border text-sm font-['Poppins'] font-medium hover:bg-[rgba(212,175,55,0.15)] hover:border-[var(--gold)] transition-all cursor-pointer"
-                >
-                  {/* Scroll-driven 3D Photo Bookshelf (reusing Bookshelf3D with teal variant) */}
-                  <div className="-mx-4 sm:-mx-6 lg:-mx-8">
-                    <Bookshelf3D
-                      id="photo-bookshelf"
-                      variant="teal"
-                      title="PHOTO COLLECTIONS"
-                      subtitle="Scroll or tap a book to open an album"
-                      items={photoBookshelfItems}
-                      activeIndex={safePhotoCatIdx}
-                      onActiveChange={handleSelectPhotoCategory}
-                      onOpenAction={(_, idx) => {
-                        handleSelectPhotoCategory(idx)
-                        scrollToPhotoAlbum()
-                      }}
-                      showPlayIcon={false}
-                      showFormatBadge={false}
-                      ctaLabel="Open Album"
-                      desktopHeight={460}
-                    />
+              {/* Album View Section below the bookshelf */}
+              <section
+                id="photo-album-section"
+                ref={photoAlbumRef}
+                className="pt-8 pb-8 scroll-mt-28 bg-transparent relative"
+              >
+                {/* Unique slug-safe anchors pre-rendered for every photo category */}
+                {photoCategories.map((cat) => (
+                  <span
+                    key={`anchor-${cat.id}`}
+                    id={`album-${toSlug(cat.id)}`}
+                    aria-hidden="true"
+                    className="block h-0 w-0 overflow-hidden pointer-events-none"
+                  />
+                ))}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                  <div>
+                    <span
+                      style={{ color: '#D4AF37' }}
+                      className="text-xs font-['Poppins'] uppercase tracking-[0.25em] font-semibold"
+                    >
+                      Photo Album
+                    </span>
+                    <h3
+                      style={{ color: '#F5E6BE' }}
+                      className="font-['Playfair_Display'] text-2xl sm:text-3xl font-bold mt-1"
+                    >
+                      {isAllPhotos ? 'All Photos' : activePhotoCategory ? activePhotoCategory.name : 'Album'}
+                    </h3>
+                    <p
+                      style={{ color: '#FFFFF0', opacity: 0.72 }}
+                      className="text-sm font-['Poppins'] mt-0.5"
+                    >
+                      {getPhotoCountLabel(filteredPhotos.length)}
+                    </p>
                   </div>
 
-                  {/* Category Chips synced with open book */}
-                  <div className="flex flex-wrap gap-2 sm:gap-3 mb-10">
-                    {photoCategories.map((cat, idx) => (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => handleSelectPhotoCategory(idx)}
-                    style={
-                      safePhotoCatIdx === idx
-                        ? { background: 'var(--gold-gradient)', color: 'var(--bg)', boxShadow: '0 6px 18px var(--glow)' }
-                        : { backgroundColor: 'var(--card)', color: 'var(--champagne)', borderColor: 'var(--border)' }
-                    }
-                    className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-all cursor-pointer ${
-                      safePhotoCatIdx === idx ? 'font-semibold' : 'border hover:border-[var(--gold)]'
-                    }`}
-                  >
-                    {/* Heading with category name, photo count, and Back to shelf button */}
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-                      <div>
-                        <span className="text-xs font-['Poppins'] uppercase tracking-[0.25em] text-[#0D6E5D] font-semibold">
-                          Photo Album
-                        </span>
-                        <h3 className="font-['Playfair_Display'] text-2xl sm:text-3xl font-bold text-[#0D6E5D] mt-1">
-                          {activePhotoCategory ? activePhotoCategory.name : 'Album'}
-                        </h3>
-                        <p className="text-sm text-[#063B33]/80 font-['Poppins'] mt-0.5">
-                          {getPhotoCountLabel(filteredPhotos.length)}
-                        </p>
-                      </div>
+                  <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+                    {!isAllPhotos && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPhotoCategoryId('all')
+                          setVisiblePhotoCount(BATCH_SIZE)
+                        }}
+                        style={{
+                          borderColor: 'rgba(212, 175, 55, 0.35)',
+                          color: '#F5E6BE',
+                          backgroundColor: '#242424',
+                        }}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full border text-sm font-['Poppins'] font-medium hover:border-[#D4AF37] transition-colors cursor-pointer"
+                      >
+                        <span>Show all</span>
+                      </button>
+                    )}
 
-              {/* Masonry Grid or Empty State */}
-              {paginatedPhotos.length === 0 ? (
-                <div
-                  style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)' }}
-                  className="rounded-2xl border p-12 text-center space-y-3"
-                >
-                  <Camera size={36} style={{ color: 'var(--gold)' }} className="mx-auto opacity-80" />
-                  <h4 style={{ color: 'var(--champagne)' }} className="font-['Playfair_Display'] text-xl font-bold">
-                    No photos in this album yet
-                  </h4>
-                  <p style={{ color: 'var(--text)', opacity: 0.7 }} className="text-sm font-['Poppins'] max-w-md mx-auto">
-                    New memories are added regularly. Please check back soon or choose another book from the shelf.
-                  </p>
+                    <button
+                      type="button"
+                      onClick={scrollBackToPhotoShelf}
+                      style={{
+                        borderColor: 'rgba(212, 175, 55, 0.35)',
+                        color: '#F5E6BE',
+                        backgroundColor: '#242424',
+                      }}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full border text-sm font-['Poppins'] font-medium hover:border-[#D4AF37] transition-colors cursor-pointer"
+                    >
+                      <ArrowUp size={16} />
+                      <span>Back to shelf</span>
+                    </button>
+                  </div>
                 </div>
 
-            {/* Masonry Image Grid with Staggered Scroll-In Reveal */ }
-                < div className = "masonry" >
-                {
-                  filteredPhotos.map((photo, idx) => (
-                    <motion.div
-                      key={photo.id}
-                      className="masonry-item"
-                      initial={{ opacity: 0, y: 40 }}
-                      whileInView={{ opacity: 1, y: 0 }}
-                      viewport={{ once: true, margin: '-40px' }}
-                      transition={{ duration: 0.5, delay: (idx % 4) * 0.1 }}
+                {/* Category Chips synced with selectedPhotoCategoryId ("All" first) */}
+                <div className="flex flex-wrap gap-2 sm:gap-3 mb-10">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedPhotoCategoryId('all')
+                      setVisiblePhotoCount(BATCH_SIZE)
+                    }}
+                    style={
+                      isAllPhotos
+                        ? {
+                            background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
+                            color: '#101010',
+                            boxShadow: '0 6px 18px rgba(212, 175, 55, 0.3)',
+                          }
+                        : {
+                            backgroundColor: '#242424',
+                            color: '#F5E6BE',
+                            borderColor: 'rgba(212, 175, 55, 0.25)',
+                          }
+                    }
+                    className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${
+                      isAllPhotos ? 'font-semibold' : 'border hover:border-[#D4AF37]'
+                    }`}
+                  >
+                    All
+                  </button>
+                  {photoCategories.map((cat, idx) => {
+                    const isSelected = !isAllPhotos && selectedPhotoCatIdx === idx
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => handleSelectPhotoCategory(idx, cat.id)}
+                        style={
+                          isSelected
+                            ? {
+                                background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
+                                color: '#101010',
+                                boxShadow: '0 6px 18px rgba(212, 175, 55, 0.3)',
+                              }
+                            : {
+                                backgroundColor: '#242424',
+                                color: '#F5E6BE',
+                                borderColor: 'rgba(212, 175, 55, 0.25)',
+                              }
+                        }
+                        className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${
+                          isSelected ? 'font-semibold' : 'border hover:border-[#D4AF37]'
+                        }`}
+                      >
+                        {cat.name}
+                      </button>
+                    )
+                  })}
+                </div>
+
+                {/* Masonry Grid or Empty State */}
+                {paginatedPhotos.length === 0 ? (
+                  <div
+                    style={{ backgroundColor: '#242424', borderColor: 'rgba(212, 175, 55, 0.25)' }}
+                    className="rounded-2xl border p-12 text-center space-y-3"
+                  >
+                    <Camera size={36} style={{ color: '#D4AF37' }} className="mx-auto opacity-80" />
+                    <h4
+                      style={{ color: '#F5E6BE' }}
+                      className="font-['Playfair_Display'] text-xl font-bold"
                     >
-                      <TiltCard>
+                      No photos yet
+                    </h4>
+                    <p
+                      style={{ color: '#FFFFF0', opacity: 0.72 }}
+                      className="text-sm font-['Poppins'] max-w-md mx-auto"
+                    >
+                      New memories are added regularly. Please check back soon or choose another book from the shelf.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="masonry">
+                    {paginatedPhotos.map((photo) => (
+                      <div key={photo.id} className="masonry-item">
                         <div
+                          role="button"
+                          tabIndex={0}
                           onClick={() => {
                             setLightboxPhoto(photo)
                             setLightboxZoomed(false)
                           }}
-                          style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)' }}
-                          className="group relative rounded-2xl overflow-hidden cursor-pointer border hover:border-[var(--gold)] shadow-lg transition-all"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              setLightboxPhoto(photo)
+                              setLightboxZoomed(false)
+                            }
+                          }}
+                          style={{
+                            backgroundColor: '#242424',
+                            borderColor: 'rgba(212, 175, 55, 0.22)',
+                          }}
+                          className="photo-card-glow group relative rounded-2xl overflow-hidden cursor-pointer border hover:border-[#D4AF37] shadow-lg transition-colors"
                         >
                           <img
                             src={toWebPThumb(photo.url, 400)}
                             alt={photo.alt}
-                            className="w-full h-auto object-cover group-hover:scale-105 transition-transform duration-500"
+                            width={400}
+                            height={500}
+                            className="w-full h-auto object-cover"
                             loading="lazy"
                           />
-                          {/* Hover Overlay */}
-                          <div
-                            style={{ background: 'linear-gradient(to top, rgba(16,16,16,0.92), rgba(16,16,16,0.35), transparent)' }}
-                            className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col justify-end p-4"
-                          >
-                            <span style={{ color: 'var(--gold)' }} className="text-xs font-semibold uppercase tracking-wider mb-1">
+                          {isAllPhotos && photo.category && (
+                            <span
+                              style={{
+                                borderColor: '#D4AF37',
+                                color: '#F5E6BE',
+                                backgroundColor: 'rgba(16, 16, 16, 0.82)',
+                              }}
+                              className="absolute top-2.5 left-2.5 z-10 px-2.5 py-0.5 rounded-full border text-[10px] font-['Poppins'] font-semibold uppercase tracking-wider backdrop-blur-sm pointer-events-none"
+                            >
                               {photo.category}
                             </span>
-                            <p style={{ color: 'var(--text)' }} className="text-sm font-medium flex items-center justify-between gap-2">
+                          )}
+                          <div
+                            style={{
+                              background:
+                                'linear-gradient(to top, rgba(16,16,16,0.92), rgba(16,16,16,0.35), transparent)',
+                            }}
+                            className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex flex-col justify-end p-4"
+                          >
+                            <span
+                              style={{ color: '#D4AF37' }}
+                              className="text-xs font-semibold uppercase tracking-wider mb-1"
+                            >
+                              {photo.category}
+                            </span>
+                            <p
+                              style={{ color: '#FFFFF0' }}
+                              className="text-sm font-medium flex items-center justify-between gap-2"
+                            >
                               <span className="truncate">{photo.alt}</span>
-                              <Eye size={18} style={{ color: 'var(--gold)' }} className="shrink-0" />
+                              <Eye size={18} style={{ color: '#D4AF37' }} className="shrink-0" />
                             </p>
                           </div>
-                        ) : (
-                          <div className="masonry">
-                            {paginatedPhotos.map((photo, idx) => (
-                              <motion.div
-                                key={photo.id}
-                                className="masonry-item"
-                                initial={{ opacity: 0, y: 32 }}
-                                whileInView={{ opacity: 1, y: 0 }}
-                                viewport={{ once: true, margin: '-40px' }}
-                                transition={{ duration: 0.45, delay: (idx % 4) * 0.08 }}
-                              >
-                                <img
-                                  src={photo.url}
-                                  alt={photo.alt}
-                                  className="w-full h-auto object-cover group-hover:scale-105 transition-transform duration-500"
-                                  loading="lazy"
-                                />
-                                {/* Hover Overlay */}
-                                <div className="absolute inset-0 bg-[#0A0A0A]/70 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col justify-end p-4">
-                                  <span className="text-xs font-semibold uppercase tracking-wider text-[#F5E09D] mb-1">
-                                    {photo.category}
-                                  </span>
-                                  <p className="text-sm font-medium text-[#F5F1E8] flex items-center justify-between">
-                                    <span>{photo.alt}</span>
-                                    <Eye size={18} className="text-[#F5E09D]" />
-                                  </p>
-                                </div>
-                              </div>
-                  </TiltCard>
-                </motion.div>
-                  ))
-                }
-            </div>
-            <TiltCard>
-              <div
-                onClick={() => {
-                  setLightboxPhoto(photo)
-                  setLightboxZoomed(false)
-                }}
-                className="group relative rounded-2xl overflow-hidden cursor-pointer border border-[#0D6E5D]/20 hover:border-[#0D6E5D] shadow-md hover:shadow-xl transition-all bg-[#063B33]"
-              >
-                <img
-                  src={toWebPThumb(photo.url, 400)}
-                  alt={photo.alt}
-                  className="w-full h-auto object-cover group-hover:scale-105 transition-transform duration-500"
-                  loading="lazy"
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {remainingPhotos > 0 && (
+                  <div className="flex items-center justify-center mt-10 font-['Poppins']">
+                    <button
+                      type="button"
+                      onClick={() => setVisiblePhotoCount((c) => c + BATCH_SIZE)}
+                      style={{
+                        backgroundColor: '#242424',
+                        color: '#F5E6BE',
+                        borderColor: 'rgba(212, 175, 55, 0.35)',
+                      }}
+                      className="px-6 py-2.5 rounded-full border text-sm font-semibold cursor-pointer hover:border-[#D4AF37] transition-colors"
+                    >
+                      Load more ({remainingPhotos} remaining)
+                    </button>
+                  </div>
+                )}
+              </section>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="video-department"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.22 }}
+              className="bg-transparent space-y-12"
+            >
+              {/* Reusable 3D Video Bookshelf */}
+              <div className="-mx-4 sm:-mx-6 lg:-mx-8">
+                <Bookshelf3D
+                  id="video-bookshelf"
+                  title="VIDEO COLLECTIONS"
+                  subtitle="Scroll or tap a book to explore films & reels"
+                  items={bookshelfItems}
+                  activeIndex={safeVideoCatIdx}
+                  onActiveChange={(idx) => setActiveVideoCatIdx(idx)}
+                  onBookHover={(_, idx) => preloadVideoCategory(videoCategories[idx])}
+                  onOpenAction={(item, idx, categoryId) => {
+                    const resolvedId = categoryId || item?.id
+                    const matchedIdx = videoCategories.findIndex(
+                      (c) => String(c.id) === String(resolvedId)
+                    )
+                    const nextIdx = matchedIdx >= 0 ? matchedIdx : idx
+                    handleSelectVideoCategory(nextIdx, resolvedId)
+                    scrollToVideoGrid(resolvedId)
+                  }}
+                  showPlayIcon={true}
+                  showFormatBadge={true}
+                  ctaLabel="Watch Videos"
+                  desktopHeight={480}
                 />
-                {/* Hover Overlay */}
-                <div className="absolute inset-0 bg-[#063B33]/72 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col justify-end p-4">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-[#6DE7C1] mb-1">
-                    {photo.category}
-                  </span>
-                  <p className="text-sm font-medium text-white flex items-center justify-between gap-2">
-                    <span className="truncate">{photo.alt}</span>
-                    <Eye size={18} className="text-[#6DE7C1] shrink-0" />
-                  </p>
-                </div>
               </div>
-            </TiltCard>
-          </motion.div>
-        ))}
-      </div>
-              )}
 
-              {/* Pagination (shown when album has more than 200 photos) */}
-              {totalPhotoPages > 1 && (
-                <div className="flex items-center justify-center gap-3 mt-10 font-['Poppins']">
-                  <button
-                    type="button"
-                    onClick={() => setPhotoPage((p) => Math.max(1, p - 1))}
-                    disabled={safePhotoPage === 1}
-                    style={{ backgroundColor: 'var(--card)', color: 'var(--champagne)', borderColor: 'var(--border)' }}
-                    className="px-4 py-2 rounded-full border text-sm font-medium disabled:opacity-40 cursor-pointer hover:border-[var(--gold)]"
-                  >
-                    Previous
-                  </button>
-                  <span style={{ color: 'var(--gold)' }} className="text-sm font-semibold tabular-nums">
-                    Page {safePhotoPage} / {totalPhotoPages}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setPhotoPage((p) => Math.min(totalPhotoPages, p + 1))}
-                    disabled={safePhotoPage === totalPhotoPages}
-                    style={{ backgroundColor: 'var(--card)', color: 'var(--champagne)', borderColor: 'var(--border)' }}
-                    className="px-4 py-2 rounded-full border text-sm font-medium disabled:opacity-40 cursor-pointer hover:border-[var(--gold)]"
-                  >
-                    Next
-                  </button>
+              {/* Video Grid Section below the bookshelf */}
+              <section
+                id="video-grid-section"
+                ref={videoGridRef}
+                className="pt-8 pb-8 scroll-mt-28 bg-transparent relative"
+              >
+                {/* Unique slug-safe anchors pre-rendered for every video category */}
+                {videoCategories.map((cat) => (
+                  <span
+                    key={`vanchor-${cat.id}`}
+                    id={`videos-${toSlug(cat.id)}`}
+                    aria-hidden="true"
+                    className="block h-0 w-0 overflow-hidden pointer-events-none"
+                  />
+                ))}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+                  <div>
+                    <span
+                      style={{ color: '#D4AF37' }}
+                      className="text-xs font-['Poppins'] uppercase tracking-[0.25em] font-semibold"
+                    >
+                      Now Browsing
+                    </span>
+                    <h3
+                      style={{ color: '#F5E6BE' }}
+                      className="font-['Playfair_Display'] text-2xl sm:text-3xl font-bold mt-1"
+                    >
+                      {isAllVideos ? 'All Videos' : activeCategory ? activeCategory.name : 'Videos'}
+                    </h3>
+                    <p
+                      style={{ color: '#FFFFF0', opacity: 0.72 }}
+                      className="text-sm font-['Poppins'] mt-0.5"
+                    >
+                      {getVideoCountLabel(filteredVideos.length)}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+                    {!isAllVideos && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedVideoCategoryId('all')
+                          setVisibleVideoCount(BATCH_SIZE)
+                        }}
+                        style={{
+                          borderColor: 'rgba(212, 175, 55, 0.35)',
+                          color: '#F5E6BE',
+                          backgroundColor: '#242424',
+                        }}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full border text-sm font-['Poppins'] font-medium hover:border-[#D4AF37] transition-colors cursor-pointer"
+                      >
+                        <span>Show all</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={scrollBackToShelf}
+                      style={{
+                        borderColor: 'rgba(212, 175, 55, 0.35)',
+                        color: '#F5E6BE',
+                        backgroundColor: '#242424',
+                      }}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full border text-sm font-['Poppins'] font-medium hover:border-[#D4AF37] transition-colors cursor-pointer"
+                    >
+                      <ArrowUp size={16} />
+                      <span>Back to shelf</span>
+                    </button>
+                  </div>
                 </div>
-              )}
-            </section>
-          </div>
 
-          <button
-            type="button"
-            onClick={scrollBackToShelf}
-            className="inline-flex items-center gap-2 self-start sm:self-auto px-4 py-2.5 rounded-full bg-[#161616] border border-[#D4AF37]/35 text-[#F5E6BE] text-sm font-['Poppins'] font-medium hover:border-[#D4AF37] hover:text-[#D4AF37] transition-all cursor-pointer"
-          >
-            <ArrowUp size={16} />
-            <span>Back to shelf</span>
-          </button>
-        </div>
-
-                  {/* Category Chips (kept in sync with the open book) */}
-                  <div className="flex flex-wrap gap-2 sm:gap-3 mb-10">
-                    {videoCategories.map((cat, idx) => (
+                {/* Category Chips synced with selectedVideoCategoryId ("All" first) */}
+                <div className="flex flex-wrap gap-2 sm:gap-3 mb-10">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedVideoCategoryId('all')
+                      setVisibleVideoCount(BATCH_SIZE)
+                    }}
+                    style={
+                      isAllVideos
+                        ? {
+                            background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
+                            color: '#101010',
+                            boxShadow: '0 6px 18px rgba(212, 175, 55, 0.3)',
+                          }
+                        : {
+                            backgroundColor: '#242424',
+                            color: '#F5E6BE',
+                            borderColor: 'rgba(212, 175, 55, 0.25)',
+                          }
+                    }
+                    className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${
+                      isAllVideos ? 'font-semibold' : 'border hover:border-[#D4AF37]'
+                    }`}
+                  >
+                    All
+                  </button>
+                  {videoCategories.map((cat, idx) => {
+                    const isSelected = !isAllVideos && selectedVideoCatIdx === idx
+                    return (
                       <button
                         key={cat.id}
                         type="button"
-                        onClick={() => handleSelectVideoCategory(idx)}
-                        className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-all cursor-pointer ${safeVideoCatIdx === idx
-                          ? 'bg-[#D4AF37] text-[#101010] font-semibold shadow-md shadow-[#D4AF37]/20'
-                          : 'bg-[#161616] text-[#A8A29A] border border-white/10 hover:border-[#D4AF37]/45 hover:text-[#F5E6BE]'
-                          }`}
+                        onClick={() => handleSelectVideoCategory(idx, cat.id)}
+                        style={
+                          isSelected
+                            ? {
+                                background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
+                                color: '#101010',
+                                boxShadow: '0 6px 18px rgba(212, 175, 55, 0.3)',
+                              }
+                            : {
+                                backgroundColor: '#242424',
+                                color: '#F5E6BE',
+                                borderColor: 'rgba(212, 175, 55, 0.25)',
+                              }
+                        }
+                        className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${
+                          isSelected ? 'font-semibold' : 'border hover:border-[#D4AF37]'
+                        }`}
                       >
-                        {/* Header row with active category title & Back to shelf button */}
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-                          <div>
-                            <span style={{ color: 'var(--gold)' }} className="text-xs font-['Poppins'] uppercase tracking-[0.25em] font-semibold">
-                              Now Browsing
-                            </span>
-                            <h3 style={{ color: 'var(--champagne)' }} className="font-['Playfair_Display'] text-2xl sm:text-3xl font-bold mt-1">
-                              {activeCategory ? activeCategory.name : 'Videos'}
-                            </h3>
-                            <p style={{ color: 'var(--text)', opacity: 0.7 }} className="text-sm font-['Poppins'] mt-0.5">
-                              {getVideoCountLabel(filteredVideos.length)}
-                            </p>
-                          </div>
+                        {cat.name}
+                      </button>
+                    )
+                  })}
+                </div>
 
-                          <button
-                            type="button"
-                            onClick={scrollBackToShelf}
-                            style={{ borderColor: 'var(--border)', color: 'var(--champagne)', backgroundColor: 'transparent' }}
-                            className="inline-flex items-center gap-2 self-start sm:self-auto px-4 py-2.5 rounded-full border text-sm font-['Poppins'] font-medium hover:bg-[rgba(212,175,55,0.15)] hover:border-[var(--gold)] transition-all cursor-pointer"
+                {/* Videos Grid (Grouped in All view; single shape when filtered) or Empty State */}
+                {paginatedVideos.length === 0 ? (
+                  <div
+                    style={{ backgroundColor: '#242424', borderColor: 'rgba(212, 175, 55, 0.25)' }}
+                    className="rounded-2xl border p-12 text-center space-y-3"
+                  >
+                    <Film size={36} style={{ color: '#D4AF37' }} className="mx-auto opacity-80" />
+                    <h4
+                      style={{ color: '#F5E6BE' }}
+                      className="font-['Playfair_Display'] text-xl font-bold"
+                    >
+                      No videos yet
+                    </h4>
+                    <p
+                      style={{ color: '#FFFFF0', opacity: 0.72 }}
+                      className="text-sm font-['Poppins'] max-w-md mx-auto"
+                    >
+                      New productions are added regularly. Check back soon or explore another book on the shelf.
+                    </p>
+                  </div>
+                ) : isAllVideos ? (
+                  <div className="space-y-12">
+                    {demoVideos.length > 0 && (
+                      <div>
+                        <div className="flex items-baseline justify-between mb-5">
+                          <h4
+                            style={{ color: '#F5E6BE' }}
+                            className="font-['Playfair_Display'] text-xl sm:text-2xl font-bold"
                           >
-                            <TiltCard className="w-full">
+                            Demo Videos
+                          </h4>
+                          <span style={{ color: '#D4AF37' }} className="text-xs sm:text-sm font-['Poppins'] font-medium">
+                            {getVideoCountLabel(demoVideos.length)}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
+                          {demoVideos.map((vid) => {
+                            const thumbUrl = toWebPThumb(vid.thumb, 640)
+                            return (
                               <div
+                                key={vid.id}
                                 role="button"
                                 tabIndex={0}
-                                onClick={() => setActiveVideo({ ...vid, isReel })}
+                                onClick={() => setActiveVideo({ ...vid, isReel: false })}
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter' || e.key === ' ') {
                                     e.preventDefault()
-                                    setActiveVideo({ ...vid, isReel })
+                                    setActiveVideo({ ...vid, isReel: false })
                                   }
                                 }}
-                                className={`group relative w-full rounded-2xl overflow-hidden cursor-pointer border border-[#D4AF37]/25 hover:border-[#D4AF37] transition-all bg-[#161616] shadow-xl ${isReel ? 'aspect-[9/16] max-w-sm mx-auto' : 'aspect-video'
-                                  }`}
+                                style={{
+                                  backgroundColor: '#242424',
+                                  borderColor: 'rgba(212, 175, 55, 0.25)',
+                                }}
+                                className="group relative w-full aspect-video rounded-2xl overflow-hidden cursor-pointer border hover:border-[#D4AF37] transition-colors shadow-xl"
                               >
                                 {thumbUrl ? (
                                   <img
                                     src={thumbUrl}
                                     alt={vid.title}
                                     loading="lazy"
-                                    width={isReel ? 360 : 640}
-                                    height={isReel ? 640 : 360}
-                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                                    width={640}
+                                    height={360}
+                                    className="w-full h-full object-cover"
                                   />
                                 ) : (
                                   <div className="w-full h-full bg-gradient-to-br from-[#242424] to-[#101010]" />
                                 )}
 
-                                {/* Category Chips (kept in sync with the open book) */}
-                                <div className="flex flex-wrap gap-2 sm:gap-3 mb-10">
-                                  {videoCategories.map((cat, idx) => (
-                                    <button
-                                      key={cat.id}
-                                      type="button"
-                                      onClick={() => handleSelectVideoCategory(idx)}
-                                      style={
-                                        safeVideoCatIdx === idx
-                                          ? { background: 'var(--gold-gradient)', color: 'var(--bg)', boxShadow: '0 6px 18px var(--glow)' }
-                                          : { backgroundColor: 'var(--card)', color: 'var(--champagne)', borderColor: 'var(--border)' }
-                                      }
-                                      className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-all cursor-pointer ${safeVideoCatIdx === idx ? 'font-semibold' : 'border hover:border-[var(--gold)]'
-                                        }`}
-                                    >
-                                      {cat.name}
-                                    </button>
-                                  ))}
-                                </div>
+                                <div className="absolute inset-0 bg-gradient-to-t from-[#101010]/92 via-[#101010]/25 to-transparent flex flex-col justify-between p-4 sm:p-5">
+                                  <div className="flex justify-between items-center gap-2 flex-wrap">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#101010]/80 border border-[#D4AF37]/45 text-[#F5E6BE] flex items-center gap-1.5 backdrop-blur-md">
+                                        <Film size={12} />
+                                        <span>16:9 Demo</span>
+                                      </span>
+                                      {vid.category && (
+                                        <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#101010]/80 border border-[#D4AF37]/45 text-[#F5E6BE] backdrop-blur-md">
+                                          {vid.category}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {vid.duration && (
+                                      <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#101010]/80 border border-white/15 text-[#FFFFF0] flex items-center gap-1 tabular-nums">
+                                        <Clock size={11} />
+                                        <span>{vid.duration}</span>
+                                      </span>
+                                    )}
+                                  </div>
 
-                                {/* Videos Grid or Empty State */}
-                                {paginatedVideos.length === 0 ? (
-                                  <div
-                                    style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)' }}
-                                    className="rounded-2xl border p-12 text-center space-y-3"
-                                  >
-                                    <Film size={36} style={{ color: 'var(--gold)' }} className="mx-auto opacity-80" />
-                                    <h4 style={{ color: 'var(--champagne)' }} className="font-['Playfair_Display'] text-xl font-bold">
-                                      No videos in this category yet
+                                  <div className="flex items-center justify-center my-auto">
+                                    <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-tr from-[#D4AF37] via-[#F5E6BE] to-[#CD7F32] text-[#101010] flex items-center justify-center shadow-[0_0_24px_rgba(212,175,55,0.45)] group-hover:scale-105 transition-transform">
+                                      <Play size={24} className="fill-[#101010] ml-0.5" />
+                                    </div>
+                                  </div>
+
+                                  <div>
+                                    <h4 className="font-['Playfair_Display'] text-lg font-bold text-[#F5E6BE] truncate">
+                                      {vid.title}
                                     </h4>
-                                    <p style={{ color: 'var(--text)', opacity: 0.7 }} className="text-sm font-['Poppins'] max-w-md mx-auto">
-                                      New productions are added regularly. Check back soon or explore another book on the shelf.
+                                    <p className="text-xs text-[#FFFFF0]/70 font-['Poppins']">
+                                      Click to watch
                                     </p>
                                   </div>
-                                ) : (
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
-                                    {paginatedVideos.map((vid, idx) => {
-                                      const isReel = activeCategory ? activeCategory.isReel : Boolean(vid.isReel)
-                                      const thumbUrl = toWebPThumb(vid.thumb, 640)
-                                      return (
-                                        <motion.div
-                                          key={vid.id}
-                                          className="w-full"
-                                          initial={{ opacity: 0, y: 28 }}
-                                          whileInView={{ opacity: 1, y: 0 }}
-                                          viewport={{ once: true, margin: '-40px' }}
-                                          transition={{ duration: 0.45, delay: (idx % 3) * 0.08 }}
-                                        >
-                                          <TiltCard className="w-full">
-                                            <div
-                                              role="button"
-                                              tabIndex={0}
-                                              onClick={() => setActiveVideo({ ...vid, isReel })}
-                                              onKeyDown={(e) => {
-                                                if (e.key === 'Enter' || e.key === ' ') {
-                                                  e.preventDefault()
-                                                  setActiveVideo({ ...vid, isReel })
-                                                }
-                                              }}
-                                              className={`group relative w-full rounded-2xl overflow-hidden cursor-pointer border border-[#D4AF37]/25 hover:border-[#D4AF37] transition-all bg-[#161616] shadow-xl ${isReel ? 'aspect-[9/16] max-w-sm mx-auto' : 'aspect-video'
-                                                }`}
-                                            >
-                                              {thumbUrl ? (
-                                                <img
-                                                  src={thumbUrl}
-                                                  alt={vid.title}
-                                                  loading="lazy"
-                                                  width={isReel ? 360 : 640}
-                                                  height={isReel ? 640 : 360}
-                                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                                                />
-                                              ) : (
-                                                <div className="w-full h-full bg-gradient-to-br from-[#242424] to-[#101010]" />
-                                              )}
-
-                                              <div className="absolute inset-0 bg-gradient-to-t from-[#101010]/92 via-[#101010]/25 to-transparent flex flex-col justify-between p-4 sm:p-5">
-                                                <div className="flex justify-between items-center gap-2">
-                                                  <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#101010]/80 border border-[#D4AF37]/45 text-[#F5E6BE] flex items-center gap-1.5 backdrop-blur-md">
-                                                    <Film size={12} />
-                                                    <span>{isReel ? '9:16 Reel' : '16:9 Demo'}</span>
-                                                  </span>
-                                                  {vid.duration && (
-                                                    <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#101010]/80 border border-white/15 text-[#FFFFF0] flex items-center gap-1 tabular-nums">
-                                                      <Clock size={11} />
-                                                      <span>{vid.duration}</span>
-                                                    </span>
-                                                  )}
-                                                </div>
-
-                                                <div className="flex items-center justify-center my-auto">
-                                                  <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-tr from-[#D4AF37] via-[#F5E09D] to-[#D4AF37] text-[#101010] flex items-center justify-center shadow-[0_0_24px_rgba(212,175,55,0.45)] group-hover:scale-110 transition-transform">
-                                                    <Play size={24} className="fill-[#101010] ml-0.5" />
-                                                  </div>
-                                                </div>
-
-                                                <div>
-                                                  <h4 className="font-['Playfair_Display'] text-lg font-bold text-[#F5E6BE] truncate">
-                                                    {vid.title}
-                                                  </h4>
-                                                  <p className="text-xs text-[#A8A29A] font-['Poppins']">
-                                                    Click to watch
-                                                  </p>
-                                                </div>
-                                              </div>
-                                            </div>
-                                          </div>
-
-                                          <div>
-                                            <h4 className="font-['Playfair_Display'] text-lg font-bold text-[#F5E6BE] truncate">
-                                              {vid.title}
-                                            </h4>
-                                            <p className="text-xs text-[#A8A29A] font-['Poppins']">
-                                              Click to watch
-                                            </p>
-                                          </div>
-                                        </div>
-                    </div>
-                  </TiltCard>
-                          </motion.div>
-                          )
-            })}
+                                </div>
+                              </div>
+                            )
+                          })}
                         </div>
-        )}
+                      </div>
+                    )}
 
-                        {/* Pagination (shown when category has more than 60 videos) */}
-                        {totalVideoPages > 1 && (
-                          <div className="flex items-center justify-center gap-3 mt-10 font-['Poppins']">
-                            <button
-                              type="button"
-                              onClick={() => setVideoPage((p) => Math.max(1, p - 1))}
-                              disabled={safeVideoPage === 1}
-                              className="px-4 py-2 rounded-full bg-[#161616] border border-white/15 text-sm text-[#F5E6BE] disabled:opacity-40 cursor-pointer"
-                            >
-                              Previous
-                            </button>
-                            <span className="text-sm text-[#D4AF37] font-semibold tabular-nums">
-                              Page {safeVideoPage} / {totalVideoPages}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setVideoPage((p) => Math.min(totalVideoPages, p + 1))}
-                              disabled={safeVideoPage === totalVideoPages}
-                              className="px-4 py-2 rounded-full bg-[#161616] border border-white/15 text-sm text-[#F5E6BE] disabled:opacity-40 cursor-pointer"
-                            >
-                              Next
-                            </button>
+                    {reelVideos.length > 0 && (
+                      <div>
+                        <div className="flex items-baseline justify-between mb-5">
+                          <h4
+                            style={{ color: '#F5E6BE' }}
+                            className="font-['Playfair_Display'] text-xl sm:text-2xl font-bold"
+                          >
+                            Reels
+                          </h4>
+                          <span style={{ color: '#D4AF37' }} className="text-xs sm:text-sm font-['Poppins'] font-medium">
+                            {getVideoCountLabel(reelVideos.length)}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
+                          {reelVideos.map((vid) => {
+                            const thumbUrl = toWebPThumb(vid.thumb, 640)
+                            return (
+                              <div
+                                key={vid.id}
+                                role="button"
+                                tabIndex={0}
+                                onClick={() => setActiveVideo({ ...vid, isReel: true })}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault()
+                                    setActiveVideo({ ...vid, isReel: true })
+                                  }
+                                }}
+                                style={{
+                                  backgroundColor: '#242424',
+                                  borderColor: 'rgba(212, 175, 55, 0.25)',
+                                }}
+                                className="group relative w-full aspect-[9/16] max-w-sm mx-auto rounded-2xl overflow-hidden cursor-pointer border hover:border-[#D4AF37] transition-colors shadow-xl"
+                              >
+                                {thumbUrl ? (
+                                  <img
+                                    src={thumbUrl}
+                                    alt={vid.title}
+                                    loading="lazy"
+                                    width={360}
+                                    height={640}
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="w-full h-full bg-gradient-to-br from-[#242424] to-[#101010]" />
+                                )}
+
+                                <div className="absolute inset-0 bg-gradient-to-t from-[#101010]/92 via-[#101010]/25 to-transparent flex flex-col justify-between p-4 sm:p-5">
+                                  <div className="flex justify-between items-center gap-2 flex-wrap">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#101010]/80 border border-[#D4AF37]/45 text-[#F5E6BE] flex items-center gap-1.5 backdrop-blur-md">
+                                        <Film size={12} />
+                                        <span>9:16 Reel</span>
+                                      </span>
+                                      {vid.category && (
+                                        <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#101010]/80 border border-[#D4AF37]/45 text-[#F5E6BE] backdrop-blur-md">
+                                          {vid.category}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {vid.duration && (
+                                      <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#101010]/80 border border-white/15 text-[#FFFFF0] flex items-center gap-1 tabular-nums">
+                                        <Clock size={11} />
+                                        <span>{vid.duration}</span>
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="flex items-center justify-center my-auto">
+                                    <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-tr from-[#D4AF37] via-[#F5E6BE] to-[#CD7F32] text-[#101010] flex items-center justify-center shadow-[0_0_24px_rgba(212,175,55,0.45)] group-hover:scale-105 transition-transform">
+                                      <Play size={24} className="fill-[#101010] ml-0.5" />
+                                    </div>
+                                  </div>
+
+                                  <div>
+                                    <h4 className="font-['Playfair_Display'] text-lg font-bold text-[#F5E6BE] truncate">
+                                      {vid.title}
+                                    </h4>
+                                    <p className="text-xs text-[#FFFFF0]/70 font-['Poppins']">
+                                      Click to watch
+                                    </p>
+                                  </div>
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
+                    {paginatedVideos.map((vid) => {
+                      const isReel = isVideoReel(vid)
+                      const thumbUrl = toWebPThumb(vid.thumb, 640)
+                      return (
+                        <div
+                          key={vid.id}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => setActiveVideo({ ...vid, isReel })}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              setActiveVideo({ ...vid, isReel })
+                            }
+                          }}
+                          style={{
+                            backgroundColor: '#242424',
+                            borderColor: 'rgba(212, 175, 55, 0.25)',
+                          }}
+                          className={`group relative w-full rounded-2xl overflow-hidden cursor-pointer border hover:border-[#D4AF37] transition-colors shadow-xl ${
+                            isReel ? 'aspect-[9/16] max-w-sm mx-auto' : 'aspect-video'
+                          }`}
+                        >
+                          {thumbUrl ? (
+                            <img
+                              src={thumbUrl}
+                              alt={vid.title}
+                              loading="lazy"
+                              width={isReel ? 360 : 640}
+                              height={isReel ? 640 : 360}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full bg-gradient-to-br from-[#242424] to-[#101010]" />
+                          )}
+
+                          <div className="absolute inset-0 bg-gradient-to-t from-[#101010]/92 via-[#101010]/25 to-transparent flex flex-col justify-between p-4 sm:p-5">
+                            <div className="flex justify-between items-center gap-2">
+                              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#101010]/80 border border-[#D4AF37]/45 text-[#F5E6BE] flex items-center gap-1.5 backdrop-blur-md">
+                                <Film size={12} />
+                                <span>{isReel ? '9:16 Reel' : '16:9 Demo'}</span>
+                              </span>
+                              {vid.duration && (
+                                <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#101010]/80 border border-white/15 text-[#FFFFF0] flex items-center gap-1 tabular-nums">
+                                  <Clock size={11} />
+                                  <span>{vid.duration}</span>
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center justify-center my-auto">
+                              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-tr from-[#D4AF37] via-[#F5E6BE] to-[#CD7F32] text-[#101010] flex items-center justify-center shadow-[0_0_24px_rgba(212,175,55,0.45)] group-hover:scale-105 transition-transform">
+                                <Play size={24} className="fill-[#101010] ml-0.5" />
+                              </div>
+                            </div>
+
+                            <div>
+                              <h4 className="font-['Playfair_Display'] text-lg font-bold text-[#F5E6BE] truncate">
+                                {vid.title}
+                              </h4>
+                              <p className="text-xs text-[#FFFFF0]/70 font-['Poppins']">
+                                Click to watch
+                              </p>
+                            </div>
                           </div>
-                        )}
-                      </section>
-    </div>
-                  )
-}
-              </div >
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
 
-              {/* ────────────────── LIGHTBOX OVERLAY ────────────────── */}
-              < AnimatePresence >
-                {lightboxPhoto && (
-                  <motion.div
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    className="lightbox-overlay p-4"
-                    onClick={() => setLightboxPhoto(null)}
-                    className="lightbox-overlay p-4 bg-[#03221D]/92 backdrop-blur-md"
-                    onClick={() => {
-                      setLightboxPhoto(null)
-                      setLightboxZoomed(false)
-                    }}
-                    onTouchStart={(e) => {
-                      lightboxTouchStartXRef.current = e.touches[0].clientX
-                    }}
-                    onTouchEnd={(e) => {
-                      if (lightboxTouchStartXRef.current === null) return
-                      const delta = e.changedTouches[0].clientX - lightboxTouchStartXRef.current
-                      lightboxTouchStartXRef.current = null
-                      if (Math.abs(delta) > 45) {
-                        if (delta < 0) goNextPhoto()
-                        else goPrevPhoto()
-                      }
-                    }}
-                  >
+                {remainingVideos > 0 && (
+                  <div className="flex items-center justify-center mt-10 font-['Poppins']">
                     <button
-                      onClick={() => setLightboxPhoto(null)}
-                      className="absolute top-6 right-6 text-[#F5F1E8] hover:text-[#F5E09D] p-2.5 rounded-full bg-[#161616] border border-white/10 transition-all z-10"
-                      aria-label="Close lightbox"
+                      type="button"
+                      onClick={() => setVisibleVideoCount((c) => c + BATCH_SIZE)}
+                      style={{
+                        backgroundColor: '#242424',
+                        color: '#F5E6BE',
+                        borderColor: 'rgba(212, 175, 55, 0.35)',
+                      }}
+                      className="px-6 py-2.5 rounded-full border text-sm font-semibold cursor-pointer hover:border-[#D4AF37] transition-colors"
                     >
-                      <X size={24} />
+                      Load more ({remainingVideos} remaining)
                     </button>
-                    {/* Top-right controls: Zoom & Close */}
-                    <div className="absolute top-5 right-5 flex items-center gap-2 z-20" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        type="button"
-                        onClick={() => setLightboxZoomed((z) => !z)}
-                        className="text-white hover:text-[#6DE7C1] p-2.5 rounded-full bg-[#063B33] border border-[#2EC7A4]/40 transition-all cursor-pointer"
-                        aria-label={lightboxZoomed ? 'Zoom out' : 'Zoom in'}
-                      >
-                        {lightboxZoomed ? <ZoomOut size={22} /> : <ZoomIn size={22} />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLightboxPhoto(null)
-                          setLightboxZoomed(false)
-                        }}
-                        className="text-white hover:text-[#6DE7C1] p-2.5 rounded-full bg-[#063B33] border border-[#2EC7A4]/40 transition-all cursor-pointer"
-                        aria-label="Close lightbox"
-                      >
-                        <X size={22} />
-                      </button>
-                    </div>
+                  </div>
+                )}
+              </section>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
 
-                    {/* ────────────────── LIGHTBOX OVERLAY ────────────────── */}
-                    <AnimatePresence>
-                      {lightboxPhoto && (
+      {/* ────────────────── PHOTO LIGHTBOX MODAL ────────────────── */}
+      <AnimatePresence>
+        {lightboxPhoto && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            style={{ backgroundColor: 'rgba(10, 10, 10, 0.95)' }}
+            transition={{ duration: 0.2 }}
+            style={{ backgroundColor: 'rgba(16, 16, 16, 0.95)' }}
             className="lightbox-overlay p-4 backdrop-blur-md"
             onClick={() => {
               setLightboxPhoto(null)
               setLightboxZoomed(false)
             }}
-            aria-label="Previous photo"
-            className="absolute left-3 sm:left-6 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#063B33]/90 border border-[#2EC7A4]/40 text-white hover:bg-[#0D6E5D] flex items-center justify-center transition-all cursor-pointer"
-          >
-            <ChevronLeft size={22} />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation()
-              goNextPhoto()
+            onTouchStart={(e) => {
+              lightboxTouchStartXRef.current = e.touches[0].clientX
             }}
-            aria-label="Next photo"
-            className="absolute right-3 sm:right-6 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full bg-[#063B33]/90 border border-[#2EC7A4]/40 text-white hover:bg-[#0D6E5D] flex items-center justify-center transition-all cursor-pointer"
+            onTouchEnd={(e) => {
+              if (lightboxTouchStartXRef.current === null) return
+              const delta = e.changedTouches[0].clientX - lightboxTouchStartXRef.current
+              lightboxTouchStartXRef.current = null
+              if (Math.abs(delta) > 45) {
+                if (delta < 0) goNextPhoto()
+                else goPrevPhoto()
+              }
+            }}
           >
             {/* Top-right controls: Zoom & Close */}
-            <div className="absolute top-5 right-5 flex items-center gap-2 z-20" onClick={(e) => e.stopPropagation()}>
+            <div
+              className="absolute top-5 right-5 flex items-center gap-2 z-20"
+              onClick={(e) => e.stopPropagation()}
+            >
               <button
                 type="button"
                 onClick={() => setLightboxZoomed((z) => !z)}
-                style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)', color: 'var(--gold)' }}
-                className="p-2.5 rounded-full border hover:border-[var(--gold)] transition-all cursor-pointer"
+                style={{
+                  backgroundColor: '#242424',
+                  borderColor: 'rgba(212, 175, 55, 0.35)',
+                  color: '#D4AF37',
+                }}
+                className="p-2.5 rounded-full border hover:border-[#D4AF37] transition-colors cursor-pointer"
                 aria-label={lightboxZoomed ? 'Zoom out' : 'Zoom in'}
               >
                 {lightboxZoomed ? <ZoomOut size={22} /> : <ZoomIn size={22} />}
@@ -878,31 +1273,167 @@ export default function Gallery() {
                   setLightboxPhoto(null)
                   setLightboxZoomed(false)
                 }}
-                style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)', color: 'var(--gold)' }}
-                className="p-2.5 rounded-full border hover:border-[var(--gold)] transition-all cursor-pointer"
+                style={{
+                  backgroundColor: '#242424',
+                  borderColor: 'rgba(212, 175, 55, 0.35)',
+                  color: '#D4AF37',
+                }}
+                className="p-2.5 rounded-full border hover:border-[#D4AF37] transition-colors cursor-pointer"
                 aria-label="Close lightbox"
               >
                 <X size={22} />
               </button>
             </div>
-          </div>
-        </div>
-                  </motion.div>
-                )}
-              </AnimatePresence >
 
-              {/* Prev / Next Navigation */}
-              {filteredPhotos.length > 1 && (
+            {/* Prev / Next Navigation */}
+            {filteredPhotos.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    goPrevPhoto()
+                  }}
+                  aria-label="Previous photo"
+                  style={{
+                    backgroundColor: '#242424',
+                    borderColor: 'rgba(212, 175, 55, 0.35)',
+                    color: '#D4AF37',
+                  }}
+                  className="absolute left-3 sm:left-6 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full border hover:border-[#D4AF37] flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ChevronLeft size={22} />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    goNextPhoto()
+                  }}
+                  aria-label="Next photo"
+                  style={{
+                    backgroundColor: '#242424',
+                    borderColor: 'rgba(212, 175, 55, 0.35)',
+                    color: '#D4AF37',
+                  }}
+                  className="absolute right-3 sm:right-6 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full border hover:border-[#D4AF37] flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <ChevronRight size={22} />
+                </button>
+              </>
+            )}
+
+            <div
+              style={{ backgroundColor: '#242424', borderColor: 'rgba(212, 175, 55, 0.3)' }}
+              className="max-w-5xl w-full max-h-[88vh] relative rounded-2xl overflow-hidden border shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div
+                style={{ backgroundColor: '#101010' }}
+                className={`w-full max-h-[74vh] flex items-center justify-center ${
+                  lightboxZoomed ? 'overflow-auto' : 'overflow-hidden'
+                }`}
+              >
+                <img
+                  src={toWebPThumb(lightboxPhoto.url, 1600)}
+                  alt={lightboxPhoto.alt}
+                  onClick={() => setLightboxZoomed((z) => !z)}
+                  style={{
+                    transform: lightboxZoomed ? 'scale(1.85)' : 'scale(1)',
+                    transformOrigin: 'center center',
+                    transition: 'transform 0.3s ease',
+                  }}
+                  className={`w-auto max-w-full max-h-[74vh] object-contain ${
+                    lightboxZoomed ? 'cursor-zoom-out' : 'cursor-zoom-in'
+                  }`}
+                />
+              </div>
+              <div
+                style={{ backgroundColor: '#242424', borderColor: 'rgba(212, 175, 55, 0.25)' }}
+                className="p-4 flex flex-wrap gap-4 justify-between items-center text-sm border-t"
+              >
+                <div>
+                  <span style={{ color: '#D4AF37' }} className="text-xs font-semibold uppercase">
+                    {lightboxPhoto.category}
+                  </span>
+                  <p style={{ color: '#FFFFF0' }} className="font-medium">
+                    {lightboxPhoto.alt}
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  {filteredPhotos.length > 1 && activePhotoIdx >= 0 && (
+                    <span style={{ color: '#F5E6BE' }} className="text-xs font-semibold tabular-nums">
+                      {activePhotoIdx + 1} / {filteredPhotos.length}
+                    </span>
+                  )}
+                  <a
+                    href={`https://wa.me/${
+                      import.meta.env.VITE_WHATSAPP_NUMBER || '919876543210'
+                    }?text=Hi OM Digital, I loved this photo from your portfolio: ${encodeURIComponent(
+                      lightboxPhoto.alt
+                    )}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
+                      color: '#101010',
+                    }}
+                    className="px-4 py-2 rounded-full font-semibold text-sm hover:brightness-110 transition-all"
+                  >
+                    Enquire Shoot
+                  </a>
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ────────────────── VIDEO PLAYER POPUP MODAL ────────────────── */}
+      <AnimatePresence>
+        {activeVideo && (() => {
+          const ytId = extractYouTubeId(activeVideo.videoUrl)
+          return (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              style={{ backgroundColor: 'rgba(16, 16, 16, 0.95)' }}
+              className="lightbox-overlay p-4 backdrop-blur-md"
+              onClick={() => setActiveVideo(null)}
+            >
+              {/* Close button */}
+              <button
+                type="button"
+                onClick={() => setActiveVideo(null)}
+                style={{
+                  backgroundColor: '#242424',
+                  borderColor: 'rgba(212, 175, 55, 0.35)',
+                  color: '#D4AF37',
+                }}
+                className="absolute top-5 right-5 p-2.5 rounded-full border hover:border-[#D4AF37] transition-colors z-20 cursor-pointer"
+                aria-label="Close video player"
+              >
+                <X size={22} />
+              </button>
+
+              {/* Prev / Next Video */}
+              {filteredVideos.length > 1 && (
                 <>
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation()
-                      goPrevPhoto()
+                      goPrevVideo()
                     }}
-                    aria-label="Previous photo"
-                    style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)', color: 'var(--gold)' }}
-                    className="absolute left-3 sm:left-6 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full border hover:border-[var(--gold)] flex items-center justify-center transition-all cursor-pointer"
+                    aria-label="Previous video"
+                    style={{
+                      backgroundColor: '#242424',
+                      borderColor: 'rgba(212, 175, 55, 0.35)',
+                      color: '#D4AF37',
+                    }}
+                    className="absolute left-3 sm:left-6 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full border hover:border-[#D4AF37] flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <ChevronLeft size={22} />
                   </button>
@@ -910,11 +1441,15 @@ export default function Gallery() {
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation()
-                      goNextPhoto()
+                      goNextVideo()
                     }}
-                    aria-label="Next photo"
-                    style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)', color: 'var(--gold)' }}
-                    className="absolute right-3 sm:right-6 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full border hover:border-[var(--gold)] flex items-center justify-center transition-all cursor-pointer"
+                    aria-label="Next video"
+                    style={{
+                      backgroundColor: '#242424',
+                      borderColor: 'rgba(212, 175, 55, 0.35)',
+                      color: '#D4AF37',
+                    }}
+                    className="absolute right-3 sm:right-6 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full border hover:border-[#D4AF37] flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <ChevronRight size={22} />
                   </button>
@@ -922,106 +1457,76 @@ export default function Gallery() {
               )}
 
               <div
-                style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)' }}
-                className="max-w-5xl w-full max-h-[88vh] relative rounded-2xl overflow-hidden border shadow-2xl"
-                onClick={e => e.stopPropagation()}
+                className="flex flex-col items-center gap-3 w-full max-w-4xl"
+                onClick={(e) => e.stopPropagation()}
               >
                 <div
-                  style={{ backgroundColor: 'var(--bg)' }}
-                  className={`w-full max-h-[74vh] flex items-center justify-center ${lightboxZoomed ? 'overflow-auto' : 'overflow-hidden'}`}
+                  className={`relative bg-[#101010] rounded-2xl overflow-hidden border border-[#D4AF37]/50 shadow-2xl w-full ${
+                    activeVideo.isReel
+                      ? 'max-w-[340px] sm:max-w-[380px] aspect-[9/16] max-h-[80vh]'
+                      : 'max-w-4xl aspect-video'
+                  }`}
                 >
-                  <img
-                    src={toWebPThumb(lightboxPhoto.url, 1600)}
-                    alt={lightboxPhoto.alt}
-                    onClick={() => setLightboxZoomed((z) => !z)}
-                    style={{
-                      transform: lightboxZoomed ? 'scale(1.85)' : 'scale(1)',
-                      transformOrigin: 'center center',
-                      transition: 'transform 0.3s ease',
-                    }}
-                    className={`w-auto max-w-full max-h-[74vh] object-contain ${lightboxZoomed ? 'cursor-zoom-out' : 'cursor-zoom-in'}`}
-                  />
+                  {ytId ? (
+                    <iframe
+                      key={ytId}
+                      title={activeVideo.title}
+                      src={`https://www.youtube-nocookie.com/embed/${ytId}?rel=0&autoplay=1`}
+                      className="w-full h-full border-0"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                    />
+                  ) : activeVideo.videoUrl ? (
+                    <video
+                      key={activeVideo.videoUrl}
+                      src={activeVideo.videoUrl}
+                      poster={toWebPThumb(activeVideo.thumb, 720)}
+                      controls
+                      autoPlay
+                      playsInline
+                      preload="metadata"
+                      className="w-full h-full object-contain bg-[#101010]"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-[#FFFFF0]/70 text-sm font-['Poppins'] p-6 text-center">
+                      No public video source available for this item.
+                    </div>
+                  )}
                 </div>
-                <div
-                  style={{ backgroundColor: 'var(--card)', borderColor: 'var(--border)' }}
-                  className="p-4 flex flex-wrap gap-4 justify-between items-center text-sm border-t"
-                >
-                  <div>
-                    <span style={{ color: 'var(--gold)' }} className="text-xs font-semibold uppercase">{lightboxPhoto.category}</span>
-                    <p style={{ color: 'var(--text)' }} className="font-medium">{lightboxPhoto.alt}</p>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    {filteredPhotos.length > 1 && activePhotoIdx >= 0 && (
-                      <span style={{ color: 'var(--champagne)' }} className="text-xs font-semibold tabular-nums">
-                        {activePhotoIdx + 1} / {filteredPhotos.length}
-                      </span>
-                    )}
-                    <a
-                      href={`https://wa.me/${import.meta.env.VITE_WHATSAPP_NUMBER || '919876543210'}?text=Hi OM Digital, I loved this photo from your portfolio: ${lightboxPhoto.alt}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{ background: 'var(--gold-gradient)', color: 'var(--bg)' }}
-                      className="px-4 py-2 rounded-full font-semibold text-sm hover:brightness-110 transition-all"
-                    >
-                      Enquire Shoot
-                    </a>
-                  </div>
+
+                <div className="text-center px-4">
+                  <h4 className="font-['Playfair_Display'] text-lg sm:text-xl font-bold text-[#F5E6BE]">
+                    {activeVideo.title}
+                  </h4>
+                  {activeVideo.duration && (
+                    <p className="text-xs text-[#FFFFF0]/70 font-['Poppins'] mt-0.5">
+                      Duration: {activeVideo.duration}
+                    </p>
+                  )}
                 </div>
               </div>
             </motion.div>
-        )}
-
-            <div
-              className="flex flex-col items-center gap-3 w-full max-w-4xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div
-                className={`relative bg-[#101010] rounded-2xl overflow-hidden border border-[#D4AF37]/50 shadow-2xl w-full ${activeVideo.isReel ? 'max-w-[340px] sm:max-w-[380px] aspect-[9/16] max-h-[80vh]' : 'max-w-4xl aspect-video'
-                  }`}
-              >
-                {ytId ? (
-                  <iframe
-                    key={ytId}
-                    title={activeVideo.title}
-                    src={`https://www.youtube-nocookie.com/embed/${ytId}?rel=0&autoplay=0`}
-                    className="w-full h-full border-0"
-                    allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                  />
-                ) : activeVideo.videoUrl ? (
-                  <video
-                    key={activeVideo.videoUrl}
-                    src={activeVideo.videoUrl}
-                    poster={toWebPThumb(activeVideo.thumb, 720)}
-                    controls
-                    playsInline
-                    preload="metadata"
-                    className="w-full h-full object-contain bg-[#101010]"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-[#A8A29A] text-sm font-['Poppins'] p-6 text-center">
-                    No public video source available for this item.
-                  </div>
-                )}
-              </div>
-
-              <div className="text-center px-4">
-                <h4 className="font-['Playfair_Display'] text-lg sm:text-xl font-bold text-[#F5E6BE]">
-                  {activeVideo.title}
-                </h4>
-                {activeVideo.duration && (
-                  <p className="text-xs text-[#A8A29A] font-['Poppins'] mt-0.5">
-                    Duration: {activeVideo.duration}
-                  </p>
-                )}
-              </div>
-            </div>
-          </motion.div>
-        )
+          )
         })()}
-      </AnimatePresence >
+      </AnimatePresence>
+
+      {/* Gold safety toast if an album target is missing */}
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
+            color: '#101010',
+            boxShadow: '0 10px 30px rgba(212, 175, 55, 0.35)',
+          }}
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[1100] px-5 py-2.5 rounded-full font-['Poppins'] text-sm font-semibold pointer-events-none"
+        >
+          {toastMessage}
+        </div>
+      )}
 
       <Footer />
-    </div >
+    </div>
   )
 }

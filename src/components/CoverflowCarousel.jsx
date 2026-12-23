@@ -7,6 +7,11 @@ import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import SectionHeading from './SectionHeading'
 import { toWebPThumb } from '../lib/videoStore'
+import {
+  subscribePointerFrame,
+  registerRectElement,
+  getCachedRect,
+} from '../lib/pointerManager'
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -29,8 +34,9 @@ export default function CoverflowCarousel({
   )
   const [reducedMotion, setReducedMotion] = useState(false)
 
-  // Center card mouse tilt state (desktop)
-  const [tilt, setTilt] = useState({ rx: 0, ry: 0 })
+  // Center card mouse tilt via DOM ref (zero React re-renders)
+  const centerTiltRef = useRef(null)
+  const centerHoverRef = useRef(false)
 
   // Touch swipe tracking (mobile)
   const touchStartX = useRef(null)
@@ -151,17 +157,36 @@ export default function CoverflowCarousel({
     touchStartX.current = null
   }
 
-  // Desktop center-card mouse tilt
-  const handleCenterMouseMove = (e) => {
+  // Desktop center-card mouse tilt via shared pointerManager + cached rect
+  useEffect(() => {
     if (isMobile || reducedMotion) return
-    const rect = e.currentTarget.getBoundingClientRect()
-    const x = (e.clientX - rect.left) / rect.width - 0.5
-    const y = (e.clientY - rect.top) / rect.height - 0.5
-    setTilt({ rx: -y * 8, ry: x * 8 })
+    const el = centerTiltRef.current
+    if (!el) return
+    const unregRect = registerRectElement(el)
+    const unsubFrame = subscribePointerFrame((st, isFast) => {
+      if (!centerHoverRef.current || isFast || !st.visible || !centerTiltRef.current) return
+      const rect = getCachedRect(centerTiltRef.current)
+      if (!rect || rect.width === 0 || rect.height === 0) return
+      const x = (st.x - rect.left) / rect.width - 0.5
+      const y = (st.y - rect.top) / rect.height - 0.5
+      centerTiltRef.current.style.transform = `perspective(1000px) rotateX(${(-y * 8).toFixed(2)}deg) rotateY(${(x * 8).toFixed(2)}deg)`
+    })
+    return () => {
+      unregRect()
+      unsubFrame()
+    }
+  }, [isMobile, reducedMotion, activeIndex])
+
+  const handleCenterMouseEnter = () => {
+    if (isMobile || reducedMotion) return
+    centerHoverRef.current = true
   }
 
   const handleCenterMouseLeave = () => {
-    setTilt({ rx: 0, ry: 0 })
+    centerHoverRef.current = false
+    if (centerTiltRef.current) {
+      centerTiltRef.current.style.transform = 'perspective(1000px) rotateX(0deg) rotateY(0deg)'
+    }
   }
 
   // Card spacing per breakpoint so neighbors show ~45% of their photo beside the center card
@@ -262,7 +287,7 @@ export default function CoverflowCarousel({
                 <div
                   key={photo.id}
                   onClick={() => !isCenter && goToIndex(idx)}
-                  onMouseMove={isCenter ? handleCenterMouseMove : undefined}
+                  onMouseEnter={isCenter ? handleCenterMouseEnter : undefined}
                   onMouseLeave={isCenter ? handleCenterMouseLeave : undefined}
                   role="button"
                   tabIndex={isHidden ? -1 : 0}
@@ -280,10 +305,7 @@ export default function CoverflowCarousel({
                     zIndex,
                     opacity,
                     pointerEvents: isHidden ? 'none' : 'auto',
-                    transform: `translate3d(${translateX}px, 0, ${translateZ}px) scale(${scale}) rotateY(${rotateY}deg) ${isCenter && !reducedMotion
-                      ? `rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg)`
-                      : ''
-                      }`,
+                    transform: `translate3d(${translateX}px, 0, ${translateZ}px) scale(${scale}) rotateY(${rotateY}deg)`,
                     transition:
                       'transform 0.6s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1)',
                     border: isCenter
@@ -296,57 +318,63 @@ export default function CoverflowCarousel({
                     WebkitBackfaceVisibility: 'hidden',
                   }}
                 >
-                  <img
-                    src={toWebPThumb(photo.url, 960)}
-                    alt={photo.alt}
-                    width={960}
-                    height={1280}
-                    loading="lazy"
-                    decoding="async"
-                    onLoad={() => {
-                      onImageLoad?.()
-                      if (!disableScrollPin && !isMobile && !reducedMotion) {
-                        ScrollTrigger.refresh()
-                      }
-                    }}
-                    style={{
-                      filter: filterValue,
-                      imageRendering: 'auto',
-                    }}
-                    className="w-full h-full object-cover rounded-[24px]"
-                    draggable={false}
-                  />
-
-                  {/* Light bottom-only gradient (no dark overlay over the photo) */}
                   <div
-                    className="absolute inset-x-0 bottom-0 h-[42%] pointer-events-none"
-                    style={{
-                      background:
-                        'linear-gradient(to top, rgba(16,16,16,0.75) 0%, transparent 100%)',
-                    }}
-                  />
-
-                  {/* Badge & title — visible ONLY on center card to keep text sharp */}
-                  <div
-                    className="absolute inset-x-0 bottom-0 flex items-end p-5 sm:p-6 pointer-events-none"
-                    style={{
-                      opacity: isCenter ? 1 : 0,
-                      transition: 'opacity 0.35s ease',
-                    }}
+                    ref={isCenter ? centerTiltRef : undefined}
+                    style={{ transition: 'transform 0.18s ease-out', transformStyle: 'preserve-3d' }}
+                    className="w-full h-full relative"
                   >
-                    <div className="text-left">
-                      <span
-                        className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-[#D4AF37] text-[#101010] uppercase tracking-wider mb-2"
-                        style={{ textShadow: 'none' }}
-                      >
-                        {photo.category}
-                      </span>
-                      <h3
-                        className="font-['Playfair_Display'] text-xl sm:text-2xl font-bold text-[#FFFFF0] leading-snug"
-                        style={{ textShadow: '0 2px 10px rgba(0,0,0,0.7)' }}
-                      >
-                        {photo.alt}
-                      </h3>
+                    <img
+                      src={toWebPThumb(photo.url, 960)}
+                      alt={photo.alt}
+                      width={960}
+                      height={1280}
+                      loading="lazy"
+                      decoding="async"
+                      onLoad={() => {
+                        onImageLoad?.()
+                        if (!disableScrollPin && !isMobile && !reducedMotion) {
+                          ScrollTrigger.refresh()
+                        }
+                      }}
+                      style={{
+                        filter: filterValue,
+                        imageRendering: 'auto',
+                      }}
+                      className="w-full h-full object-cover rounded-[24px]"
+                      draggable={false}
+                    />
+
+                    {/* Light bottom-only gradient (no dark overlay over the photo) */}
+                    <div
+                      className="absolute inset-x-0 bottom-0 h-[42%] pointer-events-none"
+                      style={{
+                        background:
+                          'linear-gradient(to top, rgba(16,16,16,0.75) 0%, transparent 100%)',
+                      }}
+                    />
+
+                    {/* Badge & title — visible ONLY on center card to keep text sharp */}
+                    <div
+                      className="absolute inset-x-0 bottom-0 flex items-end p-5 sm:p-6 pointer-events-none"
+                      style={{
+                        opacity: isCenter ? 1 : 0,
+                        transition: 'opacity 0.35s ease',
+                      }}
+                    >
+                      <div className="text-left">
+                        <span
+                          className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-[#D4AF37] text-[#101010] uppercase tracking-wider mb-2"
+                          style={{ textShadow: 'none' }}
+                        >
+                          {photo.category}
+                        </span>
+                        <h3
+                          className="font-['Playfair_Display'] text-xl sm:text-2xl font-bold text-[#FFFFF0] leading-snug"
+                          style={{ textShadow: '0 2px 10px rgba(0,0,0,0.7)' }}
+                        >
+                          {photo.alt}
+                        </h3>
+                      </div>
                     </div>
                   </div>
                 </div>

@@ -6,6 +6,7 @@ import WhatsAppButton from './components/WhatsAppButton'
 import LoadingSpinner from './components/LoadingSpinner'
 import SmoothScroll from './components/SmoothScroll'
 import Background3D from './components/Background3D'
+import MouseSpotlight from './components/MouseSpotlight'
 
 // Lazy-load pages so only the current page JS is downloaded
 const Home = lazy(() => import('./pages/Home'))
@@ -28,6 +29,7 @@ function ProtectedRoute({ children }) {
 export default function App() {
   return (
     <SmoothScroll>
+      <MouseSpotlight />
       {/*
         Fixed 3D background visible on every public page.
         Hidden on /admin routes via inline conditional below.

@@ -13,6 +13,19 @@ import { motion, useScroll, useSpring } from 'framer-motion'
 
 gsap.registerPlugin(ScrollTrigger)
 
+export function scrollToTarget(target, offset = -80, immediate = false) {
+  if (typeof window === 'undefined') return false
+  const el = typeof target === 'string' ? document.querySelector(target) : target
+  if (!el) return false
+  if (window.__omLenis) {
+    window.__omLenis.scrollTo(el, { offset, immediate })
+  } else {
+    const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY + offset)
+    window.scrollTo({ top, behavior: immediate ? 'instant' : 'smooth' })
+  }
+  return true
+}
+
 export default function SmoothScroll({ children }) {
   const { scrollYProgress } = useScroll()
   const scaleX = useSpring(scrollYProgress, {
@@ -41,6 +54,7 @@ export default function SmoothScroll({ children }) {
     })
 
     // Connect Lenis scroll events to GSAP ScrollTrigger
+    window.__omLenis = lenis
     lenis.on('scroll', ScrollTrigger.update)
 
     // Run Lenis animation frame loop through GSAP's ticker for ultra-smooth lockstep sync
@@ -51,6 +65,9 @@ export default function SmoothScroll({ children }) {
     gsap.ticker.lagSmoothing(0)
 
     return () => {
+      if (window.__omLenis === lenis) {
+        delete window.__omLenis
+      }
       gsap.ticker.remove(updateTicker)
       lenis.destroy()
     }

@@ -249,3 +249,27 @@
 .tilt-card {
   transform-style: preserve-3d;
 }
+
+/* ---------- Photo card subtle gold edge reveal driven by --mx / --my ---------- */
+.photo-card-glow::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: radial-gradient(
+    180px circle at var(--mx, -999px) var(--my, -999px),
+    rgba(212, 175, 55, 0.75),
+    transparent 65%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease-out;
+}
+
+.photo-card-glow:hover::after {
+  opacity: 1;
+}
