@@ -11,7 +11,6 @@ import MouseSpotlight from './components/MouseSpotlight'
 // Lazy-load pages so only the current page JS is downloaded
 const Home = lazy(() => import('./pages/Home'))
 const Gallery = lazy(() => import('./pages/Gallery'))
-const About = lazy(() => import('./pages/About'))
 
 // Admin pages
 const AdminLogin = lazy(() => import('./admin/AdminLogin'))
@@ -53,7 +52,8 @@ export default function App() {
           <Route path="/gallery" element={<Gallery />} />
           <Route path="/cards" element={<Navigate to="/" replace />} />
           <Route path="/cards/*" element={<Navigate to="/" replace />} />
-          <Route path="/about" element={<About />} />
+          <Route path="/about" element={<Navigate to="/" replace />} />
+          <Route path="/about/*" element={<Navigate to="/" replace />} />
 
           <Route path="/admin" element={<AdminLogin />} />
           <Route path="/admin/dashboard" element={

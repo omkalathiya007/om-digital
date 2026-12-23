@@ -68,8 +68,6 @@ export default function Footer() {
             <ul className="space-y-2.5 text-sm sm:text-base">
               <li><Link to="/" className="hover:text-[#F5E09D] transition-colors">Home</Link></li>
               <li><Link to="/gallery" className="hover:text-[#F5E09D] transition-colors">Photo & Video Gallery</Link></li>
-              <li><Link to="/about" className="hover:text-[#F5E09D] transition-colors">About & Process</Link></li>
-              <li><Link to="/about#rules" className="hover:text-[#F5E09D] transition-colors">Rules & Regulations</Link></li>
             </ul>
           </div>
 

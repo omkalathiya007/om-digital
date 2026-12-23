@@ -2,13 +2,11 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Camera, Video, Star, Settings, FileText,
+  Camera, Video, Settings,
   LogOut, Plus, Trash2, Save, Check, ArrowUpRight, ArrowUp, ArrowDown
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
-import {
-  REVIEWS, HOW_I_WORK, RULES, BUSINESS
-} from '../data/sampleData'
+import { BUSINESS } from '../data/sampleData'
 import {
   getPhotoCategories,
   savePhotoCategories,
@@ -37,9 +35,6 @@ export default function AdminDashboard() {
   const [photoCategories, setPhotoCategories] = useState(getPhotoCategories)
   const [videosList, setVideosList] = useState(getStoredVideos)
   const [videoCategories, setVideoCategories] = useState(getVideoCategories)
-  const [reviewsList, setReviewsList] = useState(REVIEWS)
-  const [howIWorkList] = useState(HOW_I_WORK)
-  const [rulesList] = useState(RULES)
   const [businessSettings, setBusinessSettings] = useState(BUSINESS)
 
   // Modals / Form inputs
@@ -55,7 +50,6 @@ export default function AdminDashboard() {
     isReel: true,
   })
   const [newCategory, setNewCategory] = useState({ name: '', isReel: true, coverUrl: '' })
-  const [newReview, setNewReview] = useState({ name: '', event: 'Wedding', stars: 5, text: '' })
 
   const showNotification = (msg) => {
     setNotification(msg)
@@ -239,23 +233,6 @@ export default function AdminDashboard() {
     }
   }
 
-  // 3. Review actions
-  const handleAddReview = (e) => {
-    e.preventDefault()
-    if (!newReview.name || !newReview.text) return
-    const item = { id: Date.now(), ...newReview }
-    setReviewsList([item, ...reviewsList])
-    setNewReview({ name: '', event: 'Wedding', stars: 5, text: '' })
-    showNotification('Review added!')
-  }
-
-  const handleDeleteReview = (id) => {
-    if (window.confirm('Delete review?')) {
-      setReviewsList(reviewsList.filter(r => r.id !== id))
-      showNotification('Review removed.')
-    }
-  }
-
   return (
     <div className="min-h-screen bg-[#070707] text-white flex flex-col md:flex-row font-['Poppins']">
       {/* ────────────────── SIDEBAR NAVIGATION ────────────────── */}
@@ -274,8 +251,6 @@ export default function AdminDashboard() {
               { id: 'photos', label: 'Photos Management', icon: Camera },
               { id: 'videos', label: 'Videos & Reels', icon: Video },
               { id: 'settings', label: 'Contact & Settings', icon: Settings },
-              { id: 'reviews', label: 'Client Reviews', icon: Star },
-              { id: 'workflow', label: 'Process & Rules', icon: FileText },
             ].map(tab => {
               const Icon = tab.icon
               return (
@@ -831,112 +806,6 @@ export default function AdminDashboard() {
                 <Save size={16} />
                 <span>Save Settings</span>
               </button>
-            </div>
-          </div>
-        )}
-
-        {/* ── 4. CLIENT REVIEWS TAB ── */}
-        {activeTab === 'reviews' && (
-          <div className="space-y-8">
-            <div>
-              <h2 className="font-['Playfair_Display'] text-3xl font-bold text-white">Client Testimonials</h2>
-              <p className="text-sm text-white/50">Add new client endorsements and manage existing ratings.</p>
-            </div>
-
-            <form onSubmit={handleAddReview} className="glass-card p-6 rounded-2xl border border-[#D4AF37]/30 space-y-4">
-              <h3 className="font-bold text-lg text-white flex items-center gap-2">
-                <Plus size={18} className="text-[#D4AF37]" />
-                <span>Add New Testimonial</span>
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <input
-                  type="text"
-                  required
-                  placeholder="Client Name"
-                  value={newReview.name}
-                  onChange={e => setNewReview({ ...newReview, name: e.target.value })}
-                  className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white"
-                />
-                <input
-                  type="text"
-                  placeholder="Event Type (e.g. Wedding)"
-                  value={newReview.event}
-                  onChange={e => setNewReview({ ...newReview, event: e.target.value })}
-                  className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white"
-                />
-                <select
-                  value={newReview.stars}
-                  onChange={e => setNewReview({ ...newReview, stars: Number(e.target.value) })}
-                  className="px-4 py-2.5 rounded-xl bg-[#141414] border border-white/10 text-sm text-white"
-                >
-                  <option value={5}>5 Stars (★★★★★)</option>
-                  <option value={4}>4 Stars (★★★★)</option>
-                </select>
-              </div>
-              <textarea
-                rows={2}
-                required
-                placeholder="Review text..."
-                value={newReview.text}
-                onChange={e => setNewReview({ ...newReview, text: e.target.value })}
-                className="w-full px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white"
-              />
-              <button type="submit" className="btn-gold text-xs py-2 px-5">
-                Publish Review
-              </button>
-            </form>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {reviewsList.map(rev => (
-                <div key={rev.id} className="glass-card p-5 rounded-xl border border-white/10 flex justify-between items-start">
-                  <div>
-                    <div className="flex gap-1 text-[#D4AF37] mb-2">
-                      {[...Array(rev.stars)].map((_, i) => <Star key={i} size={14} className="fill-[#D4AF37]" />)}
-                    </div>
-                    <p className="text-sm italic text-white/80 mb-2">"{rev.text}"</p>
-                    <p className="text-xs font-bold text-white">{rev.name} — <span className="text-white/50">{rev.event}</span></p>
-                  </div>
-                  <button onClick={() => handleDeleteReview(rev.id)} className="text-red-400 p-1">
-                    <Trash2 size={16} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* ── 5. PROCESS & RULES TAB ── */}
-        {activeTab === 'workflow' && (
-          <div className="space-y-8 max-w-4xl">
-            <div>
-              <h2 className="font-['Playfair_Display'] text-3xl font-bold text-white">Workflow & Regulations</h2>
-              <p className="text-sm text-white/50">Edit your working steps and business policies.</p>
-            </div>
-
-            <div className="space-y-6">
-              <div className="glass-card p-6 rounded-2xl border border-white/10">
-                <h3 className="font-bold text-lg text-white mb-4">How I Work (5 Milestones)</h3>
-                <div className="space-y-3">
-                  {howIWorkList.map((step, idx) => (
-                    <div key={step.step} className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-3 bg-white/5 rounded-xl text-sm">
-                      <span className="font-bold text-[#D4AF37]">{step.step}. {step.title}</span>
-                      <span className="sm:col-span-2 text-white/70">{step.desc}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="glass-card p-6 rounded-2xl border border-white/10">
-                <h3 className="font-bold text-lg text-white mb-4">Terms & Regulations</h3>
-                <div className="space-y-3">
-                  {rulesList.map((r, idx) => (
-                    <div key={r.title} className="p-3 bg-white/5 rounded-xl text-sm">
-                      <p className="font-bold text-white">{r.title}</p>
-                      <p className="text-xs text-white/60 mt-0.5">{r.desc}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
             </div>
           </div>
         )}

@@ -8,7 +8,6 @@ import { motion, AnimatePresence } from 'framer-motion'
 const NAV_LINKS = [
   { label: 'Home', path: '/' },
   { label: 'Gallery', path: '/gallery' },
-  { label: 'About', path: '/about' },
 ]
 
 export default function Navbar() {
