@@ -7,7 +7,6 @@ import {
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import {
-  PHOTOS, REVIEWS, HOW_I_WORK, RULES, BUSINESS
   REVIEWS, HOW_I_WORK, RULES, BUSINESS
 } from '../data/sampleData'
 import {
@@ -34,7 +33,6 @@ export default function AdminDashboard() {
   const [notification, setNotification] = useState('')
 
   // Local state initialized with sample data (allows immediate demo usage even without Supabase connection)
-  const [photosList, setPhotosList] = useState(PHOTOS)
   const [photosList, setPhotosList] = useState(getStoredPhotos)
   const [photoCategories, setPhotoCategories] = useState(getPhotoCategories)
   const [videosList, setVideosList] = useState(getStoredVideos)
@@ -45,7 +43,6 @@ export default function AdminDashboard() {
   const [businessSettings, setBusinessSettings] = useState(BUSINESS)
 
   // Modals / Form inputs
-  const [newPhoto, setNewPhoto] = useState({ category: 'Wedding', url: '', alt: '' })
   const [newPhoto, setNewPhoto] = useState({ category: '', url: '', alt: '' })
   const [newPhotoCategory, setNewPhotoCategory] = useState({ name: '', coverUrl: '' })
   const [newVideo, setNewVideo] = useState({
@@ -70,7 +67,6 @@ export default function AdminDashboard() {
     navigate('/admin')
   }
 
-  // 1. Photo actions
   // 1. Photo & Photo Category actions
   const updatePhotosList = (next) => {
     setPhotosList(next)
@@ -128,9 +124,6 @@ export default function AdminDashboard() {
   const handleAddPhoto = (e) => {
     e.preventDefault()
     if (!newPhoto.url) return
-    const item = { id: Date.now(), ...newPhoto }
-    setPhotosList([item, ...photosList])
-    setNewPhoto({ category: 'Wedding', url: '', alt: '' })
     const fallbackCat = photoCategories[0]?.name || 'Wedding'
     const selectedCat = newPhoto.category || fallbackCat
     const item = { id: Date.now(), ...newPhoto, category: selectedCat }
@@ -141,7 +134,6 @@ export default function AdminDashboard() {
 
   const handleDeletePhoto = (id) => {
     if (window.confirm('Are you sure you want to delete this photo?')) {
-      setPhotosList(photosList.filter(p => p.id !== id))
       updatePhotosList(photosList.filter(p => p.id !== id))
       showNotification('Photo deleted.')
     }
@@ -486,18 +478,13 @@ export default function AdminDashboard() {
                   className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
                 />
                 <select
-                  value={newPhoto.category}
                   value={newPhoto.category || photoCategories[0]?.name || ''}
                   onChange={e => setNewPhoto({ ...newPhoto, category: e.target.value })}
                   className="px-4 py-2.5 rounded-xl bg-[#141414] border border-white/10 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
                 >
-                  {['Wedding', 'Song Shoot', 'Engagement', 'Couple', 'Baby Shower'].map(c => (
-                    <option key={c} value={c}>{c}</option>
-                  {
-                      photoCategories.map(c => (
-                        <option key={c.id} value={c.name}>{c.name}</option>
-                      ))
-                    }
+                  {photoCategories.map(c => (
+                    <option key={c.id} value={c.name}>{c.name}</option>
+                  ))}
                 </select>
                 <input
                   type="text"

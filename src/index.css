@@ -7,28 +7,37 @@
 
 @import "tailwindcss";
 
-/* ---------- CSS Custom Properties (Design Tokens) ---------- */
+@theme {
+  --color-luxury-bg: #101010;
+  --color-luxury-card: #242424;
+  --color-luxury-gold: #D4AF37;
+  --color-luxury-champagne: #F5E6BE;
+  --color-luxury-bronze: #CD7F32;
+  --color-luxury-text: #FFFFF0;
+}
+
+/* ---------- CSS Custom Properties (Global Luxury Design Tokens) ---------- */
 :root {
-  /* 60% — Dominant background */
-  --bg: #0A0A0A;
+  /* Core Luxury tokens (single source of truth) */
+  --bg: #101010;
+  --card: #242424;
+  --gold: #D4AF37;
+  --champagne: #F5E6BE;
+  --bronze: #CD7F32;
+  --text: #FFFFF0;
+  --border: rgba(212, 175, 55, 0.2);
+  --glow: rgba(212, 175, 55, 0.35);
+  --gold-gradient: linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32);
 
-  /* 30% — Card / section surfaces */
-  --bg-card: #161616;
-  --bg-card-glass: rgba(22, 22, 22, 0.72);
-
-  /* 10% — Accent split: primary (headings, lines, 3D) & secondary (WhatsApp, success) */
+  /* Compatibility aliases for existing sections */
+  --bg-card: #242424;
+  --bg-card-glass: rgba(36, 36, 36, 0.72);
   --accent: #F5E09D;
   --accent-hover: #f9edb6;
   --accent-dark: #c8b56e;
   --green: #219E10;
   --green-hover: #1a7f0c;
-
-  /* Typography */
-  --text: #F5F1E8;
   --text-muted: #A8A29A;
-
-  /* Border */
-  --border: rgba(245, 224, 157, 0.22);
 }
 
 /* ---------- Base layer (unlayered * margin/padding reset breaks Tailwind v4 utilities) ---------- */

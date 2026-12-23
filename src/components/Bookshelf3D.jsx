@@ -1,5 +1,5 @@
 // src/components/Bookshelf3D.jsx
-// Reusable scroll-driven 3D bookshelf component in the Luxury 3D theme.
+// Reusable scroll-driven 3D bookshelf component synced to the global Luxury theme tokens.
 // Supports GSAP ScrollTrigger pinning on desktop/tablet, swipe & tap on mobile,
 // keyboard arrows, dots/counter, and reduced-motion fallback.
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
@@ -10,69 +10,20 @@ import { toWebPThumb } from '../lib/videoStore'
 
 gsap.registerPlugin(ScrollTrigger)
 
-// Theme configurations keeping every spine text/background pair >= 4.5:1 WCAG AA.
-const THEMES = {
-  gold: {
-    heading: '#D4AF37',
-    line: '#D4AF37',
-    subtitle: '#A8A29A',
-    openBg: '#101010',
-    openBorder: '#D4AF37',
-    openShadow: '0 28px 65px rgba(0, 0, 0, 0.78), 0 0 36px rgba(212, 175, 55, 0.22)',
-    openTitle: '#F5E6BE',
-    openBadge: '#D4AF37',
-    openCount: '#A8A29A',
-    openGradient: 'linear-gradient(to top, #101010 0%, rgba(16,16,16,0.88) 28%, rgba(16,16,16,0.22) 60%, transparent 100%)',
-    ctaClass: 'bg-gradient-to-r from-[#D4AF37] via-[#F5E09D] to-[#D4AF37] text-[#101010] shadow-[#D4AF37]/20',
-    floorLine: 'linear-gradient(90deg, transparent 0%, rgba(212,175,55,0.65) 50%, transparent 100%)',
-    floorGlow: 'radial-gradient(ellipse at center, rgba(212,175,55,0.65) 0%, transparent 72%)',
-    controlBg: '#161616',
-    controlBorder: 'rgba(212,175,55,0.3)',
-    controlText: '#F5E6BE',
-    controlHoverBorder: '#D4AF37',
-    dotActive: '#D4AF37',
-    dotInactive: 'rgba(168,162,154,0.4)',
-    counterText: '#D4AF37',
-    emptyText: '#A8A29A',
-    spines: [
-      { bg: '#242424', text: '#FFFFF0', num: '#F5E6BE', border: 'rgba(212, 175, 55, 0.32)', edge: 'rgba(255, 255, 240, 0.14)' },
-      { bg: '#CD7F32', text: '#101010', num: '#101010', border: 'rgba(16, 16, 16, 0.28)', edge: 'rgba(255, 255, 240, 0.28)' },
-      { bg: '#F5E6BE', text: '#101010', num: '#101010', border: 'rgba(212, 175, 55, 0.55)', edge: 'rgba(255, 255, 255, 0.5)' },
-      { bg: '#101010', text: '#F5E6BE', num: '#FFFFF0', border: '#D4AF37', edge: 'rgba(212, 175, 55, 0.35)' },
-      { bg: '#D4AF37', text: '#101010', num: '#101010', border: 'rgba(16, 16, 16, 0.22)', edge: 'rgba(255, 255, 240, 0.42)' },
-    ],
-  },
-  teal: {
-    heading: '#0D6E5D',
-    line: '#0D6E5D',
-    subtitle: '#063B33',
-    openBg: '#063B33',
-    openBorder: '#2EC7A4',
-    openShadow: '0 26px 60px rgba(6, 59, 51, 0.34), 0 0 36px rgba(109, 231, 193, 0.45)',
-    openTitle: '#FFFFFF',
-    openBadge: '#6DE7C1',
-    openCount: '#E8FFF5',
-    openGradient: 'linear-gradient(to top, rgba(6,59,51,0.95) 0%, rgba(6,59,51,0.72) 34%, rgba(6,59,51,0.12) 65%, transparent 100%)',
-    ctaClass: 'bg-[#0D6E5D] hover:bg-[#063B33] text-white shadow-[#0D6E5D]/25',
-    floorLine: 'linear-gradient(90deg, transparent 0%, rgba(13,110,93,0.45) 50%, transparent 100%)',
-    floorGlow: 'radial-gradient(ellipse at center, rgba(109,231,193,0.75) 0%, transparent 72%)',
-    controlBg: '#FFFFFF',
-    controlBorder: 'rgba(13,110,93,0.3)',
-    controlText: '#0D6E5D',
-    controlHoverBorder: '#0D6E5D',
-    dotActive: '#0D6E5D',
-    dotInactive: 'rgba(6,59,51,0.28)',
-    counterText: '#0D6E5D',
-    emptyText: '#063B33',
-    spines: [
-      { bg: '#0D6E5D', text: '#FFFFFF', num: '#E8FFF5', border: 'rgba(232, 255, 245, 0.28)', edge: 'rgba(255, 255, 255, 0.22)' },
-      { bg: '#14A085', text: '#03221D', num: '#03221D', border: 'rgba(6, 59, 51, 0.25)', edge: 'rgba(255, 255, 255, 0.32)' },
-      { bg: '#2EC7A4', text: '#063B33', num: '#063B33', border: 'rgba(6, 59, 51, 0.22)', edge: 'rgba(255, 255, 255, 0.4)' },
-      { bg: '#063B33', text: '#FFFFFF', num: '#6DE7C1', border: '#2EC7A4', edge: 'rgba(109, 231, 193, 0.24)' },
-      { bg: '#B5F5DB', text: '#063B33', num: '#063B33', border: 'rgba(13, 110, 93, 0.35)', edge: 'rgba(255, 255, 255, 0.65)' },
-    ],
-  },
-}
+// Alternating spine palette using ONLY global CSS theme tokens.
+// Every text/background pair meets WCAG AA (>= 4.5:1):
+// - Charcoal var(--card) + Ivory var(--text)
+// - Bronze var(--bronze) + Obsidian var(--bg)
+// - Champagne var(--champagne) + Obsidian var(--bg)
+// - Obsidian var(--bg) (1px gold border) + Champagne var(--champagne)
+// - Gold var(--gold) + Obsidian var(--bg)
+const SPINE_PALETTE = [
+  { bg: 'var(--card)', text: 'var(--text)', num: 'var(--champagne)', border: 'var(--border)', edge: 'rgba(255, 255, 240, 0.14)' },
+  { bg: 'var(--bronze)', text: 'var(--bg)', num: 'var(--bg)', border: 'rgba(16, 16, 16, 0.28)', edge: 'rgba(255, 255, 240, 0.25)' },
+  { bg: 'var(--champagne)', text: 'var(--bg)', num: 'var(--bg)', border: 'var(--border)', edge: 'rgba(255, 255, 255, 0.45)' },
+  { bg: 'var(--bg)', text: 'var(--champagne)', num: 'var(--text)', border: 'var(--gold)', edge: 'rgba(212, 175, 55, 0.32)' },
+  { bg: 'var(--gold)', text: 'var(--bg)', num: 'var(--bg)', border: 'rgba(16, 16, 16, 0.22)', edge: 'rgba(255, 255, 240, 0.38)' },
+]
 
 function getViewportMode() {
   if (typeof window === 'undefined') return 'desktop'
@@ -83,8 +34,8 @@ function getViewportMode() {
 
 export default function Bookshelf3D({
   id = 'bookshelf-3d',
-  title = 'VIDEO COLLECTIONS',
-  subtitle = 'Scroll or tap a book to watch',
+  title = 'COLLECTIONS',
+  subtitle = 'Scroll or tap a book to explore',
   items = [],
   activeIndex: controlledIndex,
   onActiveChange,
@@ -92,12 +43,8 @@ export default function Bookshelf3D({
   showPlayIcon = true,
   showFormatBadge = true,
   ctaLabel = 'Watch Videos',
-  variant = 'gold',
   desktopHeight = 540,
 }) {
-  const theme = THEMES[variant] || THEMES.gold
-  const SPINE_PALETTE = theme.spines
-
   const sectionRef = useRef(null)
   const shelfStageRef = useRef(null)
   const stRef = useRef(null)
@@ -136,7 +83,6 @@ export default function Bookshelf3D({
   const isMobile = viewportMode === 'mobile'
   const isTablet = viewportMode === 'tablet'
 
-  // Dimensions tuned per breakpoint so open book stays centered and spines stay crisp
   const dims = useMemo(() => {
     if (isMobile) {
       return { spineW: 40, openW: 220, height: 390, gap: 6 }
@@ -147,7 +93,6 @@ export default function Bookshelf3D({
     return { spineW: 64, openW: 340, height: desktopHeight, gap: 12 }
   }, [isMobile, isTablet, desktopHeight])
 
-  // Compute track X offset so the active (open) book stays centered in the stage
   const trackOffsetX = useMemo(() => {
     if (count === 0) return 0
     const totalW =
@@ -157,7 +102,6 @@ export default function Bookshelf3D({
     return totalW / 2 - activeCenter
   }, [activeIndex, count, dims])
 
-  // Listen for viewport resize & prefers-reduced-motion changes
   useEffect(() => {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
     const onMqChange = (e) => setReducedMotion(e.matches)
@@ -175,7 +119,6 @@ export default function Bookshelf3D({
     }
   }, [])
 
-  // Preload covers & refresh ScrollTrigger after images finish loading
   useEffect(() => {
     if (count === 0) return
     items.forEach((item) => {
@@ -186,47 +129,28 @@ export default function Bookshelf3D({
     })
   }, [items, count])
 
-  // GSAP ScrollTrigger pinning + entry animation (desktop & tablet only, disabled on mobile/reduced motion)
+  // GSAP ScrollTrigger pinning (keeps shelf strictly at opacity 1 whenever visible so it never ghosts)
   useEffect(() => {
     if (count === 0 || !sectionRef.current || !shelfStageRef.current) return
     if (reducedMotion || isMobile) return
 
     const ctx = gsap.context(() => {
-      // Entry animation: shelf scales from 0.85 and fades in with stagger
-      const bookEls = shelfStageRef.current.querySelectorAll('.bookshelf-book')
-      if (bookEls.length > 0) {
-        gsap.fromTo(
-          shelfStageRef.current,
-          { scale: 0.85, opacity: 0 },
-          {
-            scale: 1,
-            opacity: 1,
-            duration: 0.75,
-            ease: 'power3.out',
-            scrollTrigger: {
-              trigger: sectionRef.current,
-              start: 'top 80%',
-              once: true,
-            },
-          }
-        )
-        gsap.fromTo(
-          bookEls,
-          { opacity: 0, y: 24 },
-          {
-            opacity: 1,
-            y: 0,
-            duration: 0.55,
-            stagger: 0.06,
-            ease: 'power2.out',
-            scrollTrigger: {
-              trigger: sectionRef.current,
-              start: 'top 80%',
-              once: true,
-            },
-          }
-        )
-      }
+      // Scale-only entry so the shelf is never stuck faded/ghosted while scrolling
+      gsap.fromTo(
+        shelfStageRef.current,
+        { scale: 0.94 },
+        {
+          scale: 1,
+          duration: 0.65,
+          ease: 'power3.out',
+          clearProps: 'scale',
+          scrollTrigger: {
+            trigger: sectionRef.current,
+            start: 'top 85%',
+            once: true,
+          },
+        }
+      )
 
       if (count <= 1) return
 
@@ -260,7 +184,6 @@ export default function Bookshelf3D({
     }
   }, [count, isMobile, reducedMotion, setActive])
 
-  // Select a specific book and sync ScrollTrigger position if pinned
   const handleSelectBook = useCallback(
     (idx) => {
       const clamped = Math.min(Math.max(idx, 0), Math.max(count - 1, 0))
@@ -308,27 +231,27 @@ export default function Bookshelf3D({
 
   if (count === 0) {
     return (
-      <section id={id} className="w-full py-12 text-center">
-        <p style={{ color: theme.emptyText }} className="font-['Poppins'] text-base">
+      <section id={id} className="w-full py-12 text-center bg-transparent">
+        <p style={{ color: 'var(--champagne)' }} className="font-['Poppins'] text-base">
           No categories available yet.
         </p>
       </section>
     )
   }
 
-  // ── Reduced-motion fallback: simple horizontal row/wrap without 3D rotation or pinning ──
+  // ── Reduced-motion fallback ──
   if (reducedMotion) {
     return (
-      <section id={id} className="w-full py-12 sm:py-16">
+      <section id={id} className="w-full py-12 sm:py-16 bg-transparent">
         <div className="text-center mb-10 px-4">
           <div className="inline-flex items-center justify-center gap-4 mb-2">
-            <span style={{ backgroundColor: theme.line }} className="h-px w-8 sm:w-14" />
-            <h2 style={{ color: theme.heading }} className="font-['Poppins'] text-xs sm:text-sm uppercase tracking-[0.3em] font-semibold">
+            <span style={{ backgroundColor: 'var(--gold)' }} className="h-px w-8 sm:w-14" />
+            <h2 style={{ color: 'var(--gold)' }} className="font-['Poppins'] text-xs sm:text-sm uppercase tracking-[0.3em] font-semibold">
               {title}
             </h2>
-            <span style={{ backgroundColor: theme.line }} className="h-px w-8 sm:w-14" />
+            <span style={{ backgroundColor: 'var(--gold)' }} className="h-px w-8 sm:w-14" />
           </div>
-          <p style={{ color: theme.subtitle }} className="font-['Poppins'] text-sm">{subtitle}</p>
+          <p style={{ color: 'var(--text)', opacity: 0.7 }} className="font-['Poppins'] text-sm">{subtitle}</p>
         </div>
 
         <div className="flex flex-wrap justify-center gap-3 px-4">
@@ -346,9 +269,9 @@ export default function Bookshelf3D({
                 style={{
                   width: isOpen ? 300 : 88,
                   height: 360,
-                  backgroundColor: isOpen ? theme.openBg : palette.bg,
-                  borderColor: isOpen ? theme.openBorder : palette.border,
-                  willChange: 'width, opacity',
+                  backgroundColor: isOpen ? 'var(--bg)' : palette.bg,
+                  borderColor: isOpen ? 'var(--gold)' : palette.border,
+                  willChange: 'width',
                 }}
                 className="relative rounded-xl border overflow-hidden cursor-pointer transition-all duration-300 shrink-0"
               >
@@ -362,29 +285,36 @@ export default function Bookshelf3D({
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <div className="w-full h-full bg-gradient-to-br from-[#242424] to-[#101010]" />
+                      <div style={{ backgroundColor: 'var(--card)' }} className="w-full h-full" />
                     )}
                     <div
                       className="absolute inset-0"
-                      style={{ background: theme.openGradient }}
+                      style={{
+                        background:
+                          'linear-gradient(to top, #101010 0%, rgba(16,16,16,0.65) 45%, transparent 100%)',
+                      }}
                     />
                     <div className="absolute inset-x-0 bottom-0 p-5 flex flex-col gap-2">
                       {showFormatBadge && (
-                        <span className="self-start px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#101010]/80 border border-[#D4AF37]/50 text-[#F5E6BE]">
+                        <span
+                          style={{ borderColor: 'var(--gold)', color: 'var(--champagne)', backgroundColor: 'rgba(16,16,16,0.82)' }}
+                          className="self-start px-2.5 py-0.5 rounded-full text-[11px] font-semibold border"
+                        >
                           {item.badge || (item.isWide ? '16:9 Demo' : '9:16 Reel')}
                         </span>
                       )}
-                      <h3 style={{ color: theme.openTitle }} className="font-['Playfair_Display'] text-xl font-bold leading-snug">
+                      <h3 style={{ color: 'var(--champagne)' }} className="font-['Playfair_Display'] text-xl font-bold leading-snug">
                         {item.label}
                       </h3>
-                      <p style={{ color: theme.openCount }} className="text-xs font-['Poppins']">{item.countText}</p>
+                      <p style={{ color: 'var(--text)', opacity: 0.78 }} className="text-xs font-['Poppins']">{item.countText}</p>
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation()
                           if (onOpenAction) onOpenAction(item, idx)
                         }}
-                        className={`text-xs py-2.5 px-4 mt-1 self-start rounded-xl font-semibold inline-flex items-center gap-1.5 shadow-md cursor-pointer ${theme.ctaClass}`}
+                        style={{ background: 'var(--gold-gradient)', color: 'var(--bg)' }}
+                        className="text-xs py-2.5 px-4 mt-1 self-start rounded-xl font-semibold inline-flex items-center gap-1.5 shadow-md cursor-pointer"
                       >
                         {showPlayIcon && <Play size={14} className="fill-current" />}
                         <span>{item.ctaLabel || ctaLabel}</span>
@@ -405,7 +335,7 @@ export default function Bookshelf3D({
                         writingMode: 'vertical-rl',
                         transform: 'rotate(180deg)',
                       }}
-                      className="font-['Poppins'] text-xs font-semibold tracking-wider uppercase truncate max-h-[250px]"
+                      className="font-['Poppins'] text-xs font-bold tracking-wider uppercase truncate max-h-[250px]"
                     >
                       {item.label}
                     </span>
@@ -429,28 +359,38 @@ export default function Bookshelf3D({
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       aria-label={title}
-      className={`relative w-full overflow-x-clip focus:outline-none flex flex-col justify-center ${
+      className={`relative w-full bg-transparent overflow-x-clip focus:outline-none flex flex-col justify-center ${
         isMobile ? 'py-10' : 'min-h-screen py-12'
       }`}
     >
-      {/* ── Centered Title & Subtitle ── */}
+      {/* Faint seamless gold ambient glow behind the shelf (no straight edges) */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 pointer-events-none"
+        style={{
+          background:
+            'radial-gradient(ellipse 65% 55% at 50% 52%, rgba(212, 175, 55, 0.07) 0%, transparent 72%)',
+        }}
+      />
+
+      {/* ── Centered Gold Title & Subtitle ── */}
       <div className="text-center px-4 mb-8 sm:mb-12 relative z-20">
         <div className="inline-flex items-center justify-center gap-3 sm:gap-5 mb-2.5">
-          <span style={{ backgroundColor: theme.line }} className="h-px w-8 sm:w-16" />
-          <h2 style={{ color: theme.heading }} className="font-['Poppins'] text-xs sm:text-sm md:text-base uppercase tracking-[0.32em] font-semibold">
+          <span style={{ backgroundColor: 'var(--gold)' }} className="h-px w-8 sm:w-16" />
+          <h2 style={{ color: 'var(--gold)' }} className="font-['Poppins'] text-xs sm:text-sm md:text-base uppercase tracking-[0.32em] font-semibold">
             {title}
           </h2>
-          <span style={{ backgroundColor: theme.line }} className="h-px w-8 sm:w-16" />
+          <span style={{ backgroundColor: 'var(--gold)' }} className="h-px w-8 sm:w-16" />
         </div>
-        <p style={{ color: theme.subtitle }} className="font-['Poppins'] text-xs sm:text-sm tracking-wide opacity-85">
+        <p style={{ color: 'var(--text)', opacity: 0.7 }} className="font-['Poppins'] text-xs sm:text-sm tracking-wide">
           {subtitle}
         </p>
       </div>
 
-      {/* ── 3D Bookshelf Stage ── */}
+      {/* ── 3D Bookshelf Stage (always opacity: 1 when visible) ── */}
       <div
         ref={shelfStageRef}
-        style={{ perspective: '1400px' }}
+        style={{ perspective: '1400px', opacity: 1 }}
         className="relative w-full flex flex-col items-center justify-center overflow-hidden px-2"
       >
         <div
@@ -483,9 +423,10 @@ export default function Bookshelf3D({
               ? Math.min(28, 20 + absDist * 2.5)
               : -Math.min(28, 20 + absDist * 2.5)
 
-            const bookOpacity = isOpen
-              ? 1
-              : Math.max(0.45, 0.88 - absDist * 0.14)
+            // Dim neighbors via dark overlay instead of fading book opacity to transparent
+            const dimOverlayOpacity = isOpen
+              ? 0
+              : Math.min(0.45, 0.14 + absDist * 0.08)
 
             return (
               <div
@@ -517,16 +458,16 @@ export default function Bookshelf3D({
                   width: `${isOpen ? dims.openW : dims.spineW}px`,
                   height: `${dims.height}px`,
                   transform: `translateY(${isHovered ? -8 : 0}px) rotateY(${tiltDeg}deg) translateZ(${isOpen ? 24 : 0}px)`,
-                  opacity: bookOpacity,
-                  backgroundColor: isOpen ? theme.openBg : palette.bg,
-                  borderColor: isOpen ? theme.openBorder : palette.border,
+                  opacity: 1,
+                  backgroundColor: isOpen ? 'var(--bg)' : palette.bg,
+                  borderColor: isOpen ? 'var(--gold)' : palette.border,
                   transformStyle: 'preserve-3d',
                   boxShadow: isOpen
-                    ? theme.openShadow
-                    : 'inset 3px 0 6px rgba(255,255,255,0.08), inset -4px 0 10px rgba(0,0,0,0.45), 0 18px 34px rgba(0,0,0,0.42)',
+                    ? '0 26px 55px rgba(0, 0, 0, 0.72), 0 0 32px var(--glow)'
+                    : 'inset 3px 0 6px rgba(255,255,255,0.08), inset -4px 0 10px rgba(0,0,0,0.45), 0 16px 32px rgba(0,0,0,0.52)',
                   transition:
-                    'width 0.55s cubic-bezier(0.22, 1, 0.36, 1), transform 0.45s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.45s ease',
-                  willChange: 'transform, opacity, width',
+                    'width 0.55s cubic-bezier(0.22, 1, 0.36, 1), transform 0.45s cubic-bezier(0.22, 1, 0.36, 1)',
+                  willChange: 'transform, width',
                 }}
                 className="bookshelf-book relative shrink-0 rounded-xl border overflow-hidden cursor-pointer group"
               >
@@ -535,7 +476,16 @@ export default function Bookshelf3D({
                   <div
                     aria-hidden="true"
                     style={{ background: `linear-gradient(to right, ${palette.edge}, transparent 35%)` }}
-                    className="absolute inset-y-0 left-0 w-3 pointer-events-none"
+                    className="absolute inset-y-0 left-0 w-3 pointer-events-none z-10"
+                  />
+                )}
+
+                {/* Subtle dark dimming overlay on neighbor spines (never transparent ghosting) */}
+                {!isOpen && dimOverlayOpacity > 0 && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 pointer-events-none z-20"
+                    style={{ backgroundColor: `rgba(16, 16, 16, ${dimOverlayOpacity})` }}
                   />
                 )}
 
@@ -554,44 +504,45 @@ export default function Bookshelf3D({
                         draggable={false}
                       />
                     ) : (
-                      <div className="absolute inset-0 bg-gradient-to-br from-[#242424] via-[#161616] to-[#101010]" />
+                      <div style={{ backgroundColor: 'var(--card)' }} className="absolute inset-0" />
                     )}
 
-                    {/* Top vignette */}
-                    <div
-                      className="absolute inset-x-0 top-0 h-28 pointer-events-none"
-                      style={{
-                        background:
-                          'linear-gradient(to bottom, rgba(16,16,16,0.58), transparent)',
-                      }}
-                    />
-
-                    {/* Bottom gradient */}
+                    {/* Bottom gradient to obsidian #101010 */}
                     <div
                       className="absolute inset-0 pointer-events-none"
-                      style={{ background: theme.openGradient }}
+                      style={{
+                        background:
+                          'linear-gradient(to top, #101010 0%, rgba(16,16,16,0.82) 30%, rgba(16,16,16,0.16) 62%, transparent 100%)',
+                      }}
                     />
 
                     {/* Top Row: Number & Optional Format Badge */}
                     <div className="relative z-10 flex items-center justify-between p-4">
                       <span
                         style={{
-                          borderColor: theme.openBorder,
-                          color: theme.openTitle,
+                          borderColor: 'var(--gold)',
+                          color: 'var(--champagne)',
+                          backgroundColor: 'rgba(16, 16, 16, 0.78)',
                         }}
-                        className="px-2.5 py-1 rounded-full text-[11px] font-['Poppins'] font-bold tabular-nums bg-[#101010]/70 border backdrop-blur-sm"
+                        className="px-2.5 py-1 rounded-full text-[11px] font-['Poppins'] font-bold tabular-nums border backdrop-blur-sm"
                       >
                         {String(idx + 1).padStart(2, '0')}
                       </span>
 
                       {showFormatBadge && (
                         item.isWide ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10px] font-['Poppins'] font-bold uppercase tracking-widest bg-[#101010]/85 border border-[#D4AF37]/60 text-[#D4AF37] backdrop-blur-sm">
+                          <span
+                            style={{ borderColor: 'var(--gold)', color: 'var(--gold)', backgroundColor: 'rgba(16, 16, 16, 0.85)' }}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[10px] font-['Poppins'] font-bold uppercase tracking-widest border backdrop-blur-sm"
+                          >
                             <Film size={12} />
                             <span>16:9</span>
                           </span>
                         ) : (
-                          <span className="px-2.5 py-1 rounded-md text-[10px] font-['Poppins'] font-bold uppercase tracking-widest bg-[#101010]/80 border border-[#F5E6BE]/30 text-[#F5E6BE] backdrop-blur-sm">
+                          <span
+                            style={{ borderColor: 'var(--border)', color: 'var(--champagne)', backgroundColor: 'rgba(16, 16, 16, 0.8)' }}
+                            className="px-2.5 py-1 rounded-md text-[10px] font-['Poppins'] font-bold uppercase tracking-widest border backdrop-blur-sm"
+                          >
                             9:16 Reel
                           </span>
                         )
@@ -602,12 +553,14 @@ export default function Bookshelf3D({
                     {showFormatBadge && item.isWide && (
                       <div
                         aria-hidden="true"
-                        className="relative z-10 mx-4 h-3 border-y border-[#D4AF37]/30 flex items-center justify-between px-1 pointer-events-none opacity-65"
+                        style={{ borderColor: 'var(--border)' }}
+                        className="relative z-10 mx-4 h-3 border-y flex items-center justify-between px-1 pointer-events-none opacity-70"
                       >
                         {Array.from({ length: 10 }).map((_, sIdx) => (
                           <span
                             key={sIdx}
-                            className="w-2.5 h-1.5 rounded-[1px] bg-[#D4AF37]/45"
+                            style={{ backgroundColor: 'var(--gold)' }}
+                            className="w-2.5 h-1.5 rounded-[1px] opacity-60"
                           />
                         ))}
                       </div>
@@ -623,13 +576,18 @@ export default function Bookshelf3D({
                             if (onOpenAction) onOpenAction(item, idx)
                           }}
                           aria-label={`Play ${item.label}`}
+                          style={{
+                            background: 'var(--gold-gradient)',
+                            color: 'var(--bg)',
+                            boxShadow: '0 0 32px var(--glow)',
+                          }}
                           className={`${
                             isMobile ? 'w-14 h-14' : 'w-20 h-20'
-                          } rounded-full bg-gradient-to-tr from-[#D4AF37] via-[#F5E09D] to-[#D4AF37] text-[#101010] flex items-center justify-center shadow-[0_0_32px_rgba(212,175,55,0.55)] group-hover:scale-110 transition-transform duration-300 cursor-pointer`}
+                          } rounded-full flex items-center justify-center group-hover:scale-110 transition-transform duration-300 cursor-pointer`}
                         >
                           <Play
                             size={isMobile ? 22 : 30}
-                            className="fill-[#101010] ml-1"
+                            className="fill-current ml-1"
                           />
                         </button>
                       </div>
@@ -638,13 +596,17 @@ export default function Bookshelf3D({
                     {/* Bottom Info & CTA */}
                     <div className="relative z-10 p-4 sm:p-6 flex flex-col gap-2">
                       <span
-                        style={{ color: theme.openBadge }}
-                        className="self-start text-[10px] sm:text-[11px] font-['Poppins'] font-semibold uppercase tracking-[0.2em]"
+                        style={{
+                          borderColor: 'var(--gold)',
+                          color: 'var(--champagne)',
+                          backgroundColor: 'rgba(16, 16, 16, 0.72)',
+                        }}
+                        className="self-start px-2.5 py-0.5 rounded-full border text-[10px] sm:text-[11px] font-['Poppins'] font-semibold uppercase tracking-[0.18em]"
                       >
                         {item.badge || (item.isWide ? 'Demo Film' : 'Collection')}
                       </span>
                       <h3
-                        style={{ color: theme.openTitle }}
+                        style={{ color: 'var(--champagne)' }}
                         className={`font-['Playfair_Display'] font-bold leading-tight ${
                           isMobile ? 'text-xl' : 'text-2xl sm:text-[26px]'
                         }`}
@@ -652,8 +614,8 @@ export default function Bookshelf3D({
                         {item.label}
                       </h3>
                       <p
-                        style={{ color: theme.openCount }}
-                        className="font-['Poppins'] text-xs sm:text-sm mb-2 opacity-90"
+                        style={{ color: 'var(--text)', opacity: 0.78 }}
+                        className="font-['Poppins'] text-xs sm:text-sm mb-2"
                       >
                         {item.countText}
                       </p>
@@ -663,7 +625,12 @@ export default function Bookshelf3D({
                           e.stopPropagation()
                           if (onOpenAction) onOpenAction(item, idx)
                         }}
-                        className={`w-full py-2.5 sm:py-3 px-4 rounded-xl font-['Poppins'] font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 hover:brightness-110 transition-all shadow-lg cursor-pointer ${theme.ctaClass}`}
+                        style={{
+                          background: 'var(--gold-gradient)',
+                          color: 'var(--bg)',
+                          boxShadow: '0 10px 24px rgba(0, 0, 0, 0.45)',
+                        }}
+                        className="w-full py-2.5 sm:py-3 px-4 rounded-xl font-['Poppins'] font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 hover:brightness-110 transition-all cursor-pointer"
                       >
                         {showPlayIcon && <Play size={15} className="fill-current" />}
                         <span>{item.ctaLabel || ctaLabel}</span>
@@ -704,18 +671,24 @@ export default function Bookshelf3D({
           })}
         </div>
 
-        {/* ── Floor Glow Line Under the Shelf ── */}
+        {/* ── Faint Gold Floor Glow Line Under the Shelf ── */}
         <div
           aria-hidden="true"
           className="relative w-full max-w-4xl mx-auto mt-6 sm:mt-8 h-[2px] pointer-events-none"
         >
           <div
             className="w-full h-full rounded-full"
-            style={{ background: theme.floorLine }}
+            style={{
+              background:
+                'linear-gradient(90deg, transparent 0%, rgba(212, 175, 55, 0.55) 50%, transparent 100%)',
+            }}
           />
           <div
-            className="w-3/4 h-8 mx-auto -mt-3 rounded-full blur-xl opacity-55"
-            style={{ background: theme.floorGlow }}
+            className="w-3/4 h-8 mx-auto -mt-3 rounded-full blur-xl opacity-45"
+            style={{
+              background:
+                'radial-gradient(ellipse at center, var(--glow) 0%, transparent 72%)',
+            }}
           />
         </div>
       </div>
@@ -728,11 +701,11 @@ export default function Bookshelf3D({
           disabled={activeIndex === 0}
           aria-label="Previous book"
           style={{
-            backgroundColor: theme.controlBg,
-            borderColor: theme.controlBorder,
-            color: theme.controlText,
+            backgroundColor: 'var(--card)',
+            borderColor: 'var(--border)',
+            color: 'var(--gold)',
           }}
-          className="w-9 h-9 rounded-full border flex items-center justify-center disabled:opacity-35 disabled:cursor-not-allowed transition-all cursor-pointer"
+          className="w-9 h-9 rounded-full border flex items-center justify-center hover:border-[var(--gold)] disabled:opacity-35 disabled:cursor-not-allowed transition-all cursor-pointer"
         >
           <ChevronLeft size={18} />
         </button>
@@ -745,7 +718,7 @@ export default function Bookshelf3D({
               onClick={() => handleSelectBook(idx)}
               aria-label={`Select ${item.label}`}
               style={{
-                backgroundColor: idx === activeIndex ? theme.dotActive : theme.dotInactive,
+                backgroundColor: idx === activeIndex ? 'var(--gold)' : 'rgba(212, 175, 55, 0.3)',
               }}
               className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
                 idx === activeIndex ? 'w-7' : 'w-2'
@@ -755,7 +728,7 @@ export default function Bookshelf3D({
         </div>
 
         <span
-          style={{ color: theme.counterText }}
+          style={{ color: 'var(--gold)' }}
           className="font-['Poppins'] text-xs sm:text-sm font-semibold tracking-widest tabular-nums"
         >
           {String(activeIndex + 1).padStart(2, '0')} / {String(count).padStart(2, '0')}
@@ -767,11 +740,11 @@ export default function Bookshelf3D({
           disabled={activeIndex === count - 1}
           aria-label="Next book"
           style={{
-            backgroundColor: theme.controlBg,
-            borderColor: theme.controlBorder,
-            color: theme.controlText,
+            backgroundColor: 'var(--card)',
+            borderColor: 'var(--border)',
+            color: 'var(--gold)',
           }}
-          className="w-9 h-9 rounded-full border flex items-center justify-center disabled:opacity-35 disabled:cursor-not-allowed transition-all cursor-pointer"
+          className="w-9 h-9 rounded-full border flex items-center justify-center hover:border-[var(--gold)] disabled:opacity-35 disabled:cursor-not-allowed transition-all cursor-pointer"
         >
           <ChevronRight size={18} />
         </button>
