@@ -5,13 +5,16 @@
 // Never blocks or hijacks user scrolling or keyboard navigation.
 // Respects 'prefers-reduced-motion'.
 // ─────────────────────────────────────────────────────────────────
-import React, { useEffect, useState } from 'react'
+import React, { useEffect } from 'react'
+import { useLocation } from 'react-router-dom'
 import Lenis from 'lenis'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { motion, useScroll, useSpring } from 'framer-motion'
+import { initScrollEnvironment } from '../lib/scrollManager'
 
 gsap.registerPlugin(ScrollTrigger)
+initScrollEnvironment()
 
 export function scrollToTarget(target, offset = -80, immediate = false) {
   if (typeof window === 'undefined') return false
@@ -27,12 +30,18 @@ export function scrollToTarget(target, offset = -80, immediate = false) {
 }
 
 export default function SmoothScroll({ children }) {
+  const location = useLocation()
   const { scrollYProgress } = useScroll()
   const scaleX = useSpring(scrollYProgress, {
     stiffness: 200,
     damping: 30,
     restDelta: 0.001
   })
+
+  // Reset top progress bar to 0 on initial load and every route change
+  useEffect(() => {
+    scaleX.jump(0)
+  }, [location.pathname, scaleX])
 
   useEffect(() => {
     // Check user accessibility preference
@@ -55,6 +64,10 @@ export default function SmoothScroll({ children }) {
 
     // Connect Lenis scroll events to GSAP ScrollTrigger
     window.__omLenis = lenis
+    lenis.scrollTo(0, { immediate: true })
+    if (document.body.style.overflow === 'hidden') {
+      lenis.stop()
+    }
     lenis.on('scroll', ScrollTrigger.update)
 
     // Run Lenis animation frame loop through GSAP's ticker for ultra-smooth lockstep sync

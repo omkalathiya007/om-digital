@@ -12,6 +12,8 @@ import {
   registerRectElement,
   getCachedRect,
 } from '../lib/pointerManager'
+import { useStartup } from '../lib/StartupContext'
+import { getHasUserScrolled } from '../lib/scrollManager'
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -26,6 +28,8 @@ export default function CoverflowCarousel({
   const sectionRef = useRef(null)
   const pinRef = useRef(null)
   const stRef = useRef(null)
+
+  const { layoutReady } = useStartup()
 
   // Continuous float index (0 .. count-1) for smooth scrub interpolation
   const [activeFloat, setActiveFloat] = useState(0)
@@ -59,7 +63,6 @@ export default function CoverflowCarousel({
 
     const onResize = () => {
       setViewportWidth(window.innerWidth)
-      ScrollTrigger.refresh()
     }
     window.addEventListener('resize', onResize, { passive: true })
 
@@ -71,7 +74,8 @@ export default function CoverflowCarousel({
 
   // Scroll-driven pinning on tablet & desktop (disabled on mobile, reduced motion, or when controlled by parent scene)
   useEffect(() => {
-    if (disableScrollPin || isMobile || reducedMotion || !sectionRef.current || !pinRef.current) {
+    setActiveFloat(0)
+    if (!layoutReady || disableScrollPin || isMobile || reducedMotion || !sectionRef.current || !pinRef.current) {
       if (stRef.current) {
         stRef.current.kill()
         stRef.current = null
@@ -89,6 +93,7 @@ export default function CoverflowCarousel({
         anticipatePin: 1,
         snap: {
           snapTo: (value) => {
+            if (!getHasUserScrolled()) return value
             const step = 1 / (count - 1)
             return Math.round(value / step) * step
           },
@@ -97,7 +102,7 @@ export default function CoverflowCarousel({
           ease: 'power2.out',
         },
         onUpdate: (self) => {
-          setActiveFloat(self.progress * (count - 1))
+          setActiveFloat(Math.min(Math.max(self.progress, 0), 1) * (count - 1))
         },
       })
     }, sectionRef)
@@ -106,7 +111,7 @@ export default function CoverflowCarousel({
       ctx.revert()
       stRef.current = null
     }
-  }, [disableScrollPin, isMobile, reducedMotion, count])
+  }, [layoutReady, disableScrollPin, isMobile, reducedMotion, count])
 
   // Navigate to a specific card (syncs with ScrollTrigger when pinned)
   const goToIndex = useCallback(
@@ -332,9 +337,6 @@ export default function CoverflowCarousel({
                       decoding="async"
                       onLoad={() => {
                         onImageLoad?.()
-                        if (!disableScrollPin && !isMobile && !reducedMotion) {
-                          ScrollTrigger.refresh()
-                        }
                       }}
                       style={{
                         filter: filterValue,

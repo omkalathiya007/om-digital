@@ -8,6 +8,8 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { Play, Film, ChevronLeft, ChevronRight } from 'lucide-react'
 import { toWebPThumb } from '../lib/videoStore'
 import { scrollToTarget } from './SmoothScroll'
+import { useStartup } from '../lib/StartupContext'
+import { getHasUserScrolled } from '../lib/scrollManager'
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -130,6 +132,9 @@ export default function Bookshelf3D({
   const isProgrammaticScrollRef = useRef(false)
   const isNavigatingToAlbumRef = useRef(false)
   const lastActionTsRef = useRef(0)
+  const hasPlayedEntryRef = useRef(false)
+
+  const { layoutReady, entryRevealReady } = useStartup()
 
   const [internalIndex, setInternalIndex] = useState(0)
   const [viewportMode, setViewportMode] = useState(getViewportMode)
@@ -246,7 +251,7 @@ export default function Bookshelf3D({
     [count, dims, setActive]
   )
 
-  // Listen for viewport resize & reduced-motion changes
+  // Listen for viewport resize & reduced-motion changes (debounced refresh handled globally)
   useEffect(() => {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
     const onMqChange = (e) => setReducedMotion(e.matches)
@@ -254,7 +259,6 @@ export default function Bookshelf3D({
 
     const onResize = () => {
       setViewportMode(getViewportMode())
-      ScrollTrigger.refresh()
     }
     window.addEventListener('resize', onResize, { passive: true })
 
@@ -264,23 +268,11 @@ export default function Bookshelf3D({
     }
   }, [])
 
-  // Refresh ScrollTrigger when cover images finish loading
-  useEffect(() => {
-    if (count === 0) return
-    items.forEach((item) => {
-      if (!item.coverUrl) return
-      const img = new Image()
-      img.onload = () => ScrollTrigger.refresh()
-      img.src = toWebPThumb(item.coverUrl, 720)
-    })
-  }, [items, count])
-
-  // Build quickSetters & GSAP ScrollTrigger (pinned on desktop/tablet; swipe/tap on mobile)
+  // Build quickSetters & initialize pose immediately on mount so book 01 is bright from first frame
   useEffect(() => {
     if (count === 0 || !sectionRef.current || !shelfStageRef.current) return
     if (reducedMotion) return
 
-    // Build quickSetters for track and each book
     trackSetterRef.current = trackRef.current
       ? gsap.quickSetter(trackRef.current, 'x', 'px')
       : null
@@ -306,47 +298,33 @@ export default function Bookshelf3D({
       }
     })
 
-    // Initialize pose immediately
-    applyFloatPose(activeFloatRef.current)
+    // Ensure shelf stage starts at full brightness and book 0 is open
+    gsap.set(shelfStageRef.current, { scale: 1, opacity: 1, y: 0 })
+    applyFloatPose(0)
+  }, [count, reducedMotion, dims, applyFloatPose])
+
+  // Play transform-only entry animation ONCE after loading screen is gone
+  useEffect(() => {
+    if (!entryRevealReady || reducedMotion || hasPlayedEntryRef.current || !shelfStageRef.current) return
+    hasPlayedEntryRef.current = true
+    gsap.fromTo(
+      shelfStageRef.current,
+      { y: 40, scale: 0.95 },
+      { y: 0, scale: 1, duration: 0.65, ease: 'power3.out', clearProps: 'y,scale' }
+    )
+  }, [entryRevealReady, reducedMotion])
+
+  // Create ScrollTrigger ONCE after fonts, critical images, and 2 rAFs (layoutReady)
+  useEffect(() => {
+    if (!layoutReady || count === 0 || !sectionRef.current || !shelfStageRef.current) return
+    if (reducedMotion) return
+
+    if (stRef.current) {
+      stRef.current.kill()
+      stRef.current = null
+    }
 
     const ctx = gsap.context(() => {
-      // Entry animation (play once only): shelf scales 0.85 -> 1 & fades in, books slide up staggered
-      gsap.fromTo(
-        shelfStageRef.current,
-        { scale: 0.85, opacity: 0 },
-        {
-          scale: 1,
-          opacity: 1,
-          duration: 0.75,
-          ease: 'power3.out',
-          scrollTrigger: {
-            trigger: sectionRef.current,
-            start: 'top 85%',
-            once: true,
-          },
-        }
-      )
-
-      const validBooks = bookElsRef.current.filter(Boolean)
-      if (validBooks.length > 0) {
-        gsap.fromTo(
-          validBooks,
-          { y: 36 },
-          {
-            y: 0,
-            duration: 0.65,
-            stagger: 0.05,
-            ease: 'power3.out',
-            clearProps: 'y',
-            scrollTrigger: {
-              trigger: sectionRef.current,
-              start: 'top 85%',
-              once: true,
-            },
-          }
-        )
-      }
-
       // Visibility tracker for will-change: transform
       ScrollTrigger.create({
         trigger: sectionRef.current,
@@ -375,6 +353,7 @@ export default function Bookshelf3D({
         invalidateOnRefresh: true,
         snap: {
           snapTo: (value) => {
+            if (!getHasUserScrolled()) return value
             if (value > bookPhase) return value
             const step = bookPhase / (count - 1)
             return Math.round(value / step) * step
@@ -385,11 +364,11 @@ export default function Bookshelf3D({
         },
         onUpdate: (self) => {
           if (isNavigatingToAlbumRef.current) return
-          const p = self.progress
+          const p = Math.min(Math.max(self.progress, 0), 1)
           // Book turning phase: 0 .. bookPhase
           if (!isProgrammaticScrollRef.current) {
             const bookProgress = Math.min(Math.max(p / bookPhase, 0), 1)
-            const activeFloat = bookProgress * (count - 1)
+            const activeFloat = Math.min(Math.max(bookProgress * (count - 1), 0), count - 1)
             applyFloatPose(activeFloat)
           }
 
@@ -415,7 +394,7 @@ export default function Bookshelf3D({
       ctx.revert()
       stRef.current = null
     }
-  }, [count, isMobile, reducedMotion, dims, applyFloatPose])
+  }, [layoutReady, count, isMobile, reducedMotion, dims, applyFloatPose])
 
   // Sync mobile/tap/keyboard selection smoothly when not pinned or when controlledIndex changes
   const animateFloatTo = useCallback(
@@ -927,7 +906,6 @@ export default function Bookshelf3D({
                           loading="lazy"
                           width={dims.openW}
                           height={dims.height}
-                          onLoad={() => ScrollTrigger.refresh()}
                           className="absolute inset-0 w-full h-full object-cover pointer-events-none transition-transform duration-700 group-hover:scale-105"
                           draggable={false}
                         />

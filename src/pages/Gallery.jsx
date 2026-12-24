@@ -11,6 +11,7 @@ import SectionHeading from '../components/SectionHeading'
 import Bookshelf3D from '../components/Bookshelf3D'
 import Footer from '../components/Footer'
 import { scrollToTarget } from '../components/SmoothScroll'
+import { scheduleDebouncedRefresh } from '../lib/scrollManager'
 import {
   getPhotoCategories,
   getStoredPhotos,
@@ -109,9 +110,14 @@ export default function Gallery() {
     setVisibleVideoCount(BATCH_SIZE)
   }, [])
 
+  const isFirstDeptMountRef = useRef(true)
   useEffect(() => {
+    if (isFirstDeptMountRef.current) {
+      isFirstDeptMountRef.current = false
+      return
+    }
     const timer = window.setTimeout(() => {
-      ScrollTrigger.refresh()
+      scheduleDebouncedRefresh(200)
     }, 260)
     return () => window.clearTimeout(timer)
   }, [department])
@@ -449,10 +455,10 @@ export default function Gallery() {
               style={
                 department === 'photo'
                   ? {
-                      background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
-                      color: '#101010',
-                      boxShadow: '0 8px 24px rgba(212, 175, 55, 0.35)',
-                    }
+                    background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
+                    color: '#101010',
+                    boxShadow: '0 8px 24px rgba(212, 175, 55, 0.35)',
+                  }
                   : { color: '#F5E6BE' }
               }
               className="flex items-center gap-2 px-5 sm:px-6 py-3 rounded-full text-sm sm:text-base font-semibold transition-colors cursor-pointer"
@@ -467,10 +473,10 @@ export default function Gallery() {
               style={
                 department === 'video'
                   ? {
-                      background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
-                      color: '#101010',
-                      boxShadow: '0 8px 24px rgba(212, 175, 55, 0.35)',
-                    }
+                    background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
+                    color: '#101010',
+                    boxShadow: '0 8px 24px rgba(212, 175, 55, 0.35)',
+                  }
                   : { color: '#F5E6BE' }
               }
               className="flex items-center gap-2 px-5 sm:px-6 py-3 rounded-full text-sm sm:text-base font-semibold transition-colors cursor-pointer"
@@ -606,19 +612,18 @@ export default function Gallery() {
                     style={
                       isAllPhotos
                         ? {
-                            background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
-                            color: '#101010',
-                            boxShadow: '0 6px 18px rgba(212, 175, 55, 0.3)',
-                          }
+                          background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
+                          color: '#101010',
+                          boxShadow: '0 6px 18px rgba(212, 175, 55, 0.3)',
+                        }
                         : {
-                            backgroundColor: '#242424',
-                            color: '#F5E6BE',
-                            borderColor: 'rgba(212, 175, 55, 0.25)',
-                          }
+                          backgroundColor: '#242424',
+                          color: '#F5E6BE',
+                          borderColor: 'rgba(212, 175, 55, 0.25)',
+                        }
                     }
-                    className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${
-                      isAllPhotos ? 'font-semibold' : 'border hover:border-[#D4AF37]'
-                    }`}
+                    className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${isAllPhotos ? 'font-semibold' : 'border hover:border-[#D4AF37]'
+                      }`}
                   >
                     All
                   </button>
@@ -632,19 +637,18 @@ export default function Gallery() {
                         style={
                           isSelected
                             ? {
-                                background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
-                                color: '#101010',
-                                boxShadow: '0 6px 18px rgba(212, 175, 55, 0.3)',
-                              }
+                              background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
+                              color: '#101010',
+                              boxShadow: '0 6px 18px rgba(212, 175, 55, 0.3)',
+                            }
                             : {
-                                backgroundColor: '#242424',
-                                color: '#F5E6BE',
-                                borderColor: 'rgba(212, 175, 55, 0.25)',
-                              }
+                              backgroundColor: '#242424',
+                              color: '#F5E6BE',
+                              borderColor: 'rgba(212, 175, 55, 0.25)',
+                            }
                         }
-                        className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${
-                          isSelected ? 'font-semibold' : 'border hover:border-[#D4AF37]'
-                        }`}
+                        className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${isSelected ? 'font-semibold' : 'border hover:border-[#D4AF37]'
+                          }`}
                       >
                         {cat.name}
                       </button>
@@ -701,7 +705,7 @@ export default function Gallery() {
                             alt={photo.alt}
                             width={400}
                             height={500}
-                            className="w-full h-auto object-cover"
+                            className="w-full aspect-[4/5] object-cover"
                             loading="lazy"
                           />
                           {isAllPhotos && photo.category && (
@@ -879,19 +883,18 @@ export default function Gallery() {
                     style={
                       isAllVideos
                         ? {
-                            background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
-                            color: '#101010',
-                            boxShadow: '0 6px 18px rgba(212, 175, 55, 0.3)',
-                          }
+                          background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
+                          color: '#101010',
+                          boxShadow: '0 6px 18px rgba(212, 175, 55, 0.3)',
+                        }
                         : {
-                            backgroundColor: '#242424',
-                            color: '#F5E6BE',
-                            borderColor: 'rgba(212, 175, 55, 0.25)',
-                          }
+                          backgroundColor: '#242424',
+                          color: '#F5E6BE',
+                          borderColor: 'rgba(212, 175, 55, 0.25)',
+                        }
                     }
-                    className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${
-                      isAllVideos ? 'font-semibold' : 'border hover:border-[#D4AF37]'
-                    }`}
+                    className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${isAllVideos ? 'font-semibold' : 'border hover:border-[#D4AF37]'
+                      }`}
                   >
                     All
                   </button>
@@ -905,19 +908,18 @@ export default function Gallery() {
                         style={
                           isSelected
                             ? {
-                                background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
-                                color: '#101010',
-                                boxShadow: '0 6px 18px rgba(212, 175, 55, 0.3)',
-                              }
+                              background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
+                              color: '#101010',
+                              boxShadow: '0 6px 18px rgba(212, 175, 55, 0.3)',
+                            }
                             : {
-                                backgroundColor: '#242424',
-                                color: '#F5E6BE',
-                                borderColor: 'rgba(212, 175, 55, 0.25)',
-                              }
+                              backgroundColor: '#242424',
+                              color: '#F5E6BE',
+                              borderColor: 'rgba(212, 175, 55, 0.25)',
+                            }
                         }
-                        className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${
-                          isSelected ? 'font-semibold' : 'border hover:border-[#D4AF37]'
-                        }`}
+                        className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${isSelected ? 'font-semibold' : 'border hover:border-[#D4AF37]'
+                          }`}
                       >
                         {cat.name}
                       </button>
@@ -1148,9 +1150,8 @@ export default function Gallery() {
                             backgroundColor: '#242424',
                             borderColor: 'rgba(212, 175, 55, 0.25)',
                           }}
-                          className={`group relative w-full rounded-2xl overflow-hidden cursor-pointer border hover:border-[#D4AF37] transition-colors shadow-xl ${
-                            isReel ? 'aspect-[9/16] max-w-sm mx-auto' : 'aspect-video'
-                          }`}
+                          className={`group relative w-full rounded-2xl overflow-hidden cursor-pointer border hover:border-[#D4AF37] transition-colors shadow-xl ${isReel ? 'aspect-[9/16] max-w-sm mx-auto' : 'aspect-video'
+                            }`}
                         >
                           {thumbUrl ? (
                             <img
@@ -1330,9 +1331,8 @@ export default function Gallery() {
             >
               <div
                 style={{ backgroundColor: '#101010' }}
-                className={`w-full max-h-[74vh] flex items-center justify-center ${
-                  lightboxZoomed ? 'overflow-auto' : 'overflow-hidden'
-                }`}
+                className={`w-full max-h-[74vh] flex items-center justify-center ${lightboxZoomed ? 'overflow-auto' : 'overflow-hidden'
+                  }`}
               >
                 <img
                   src={toWebPThumb(lightboxPhoto.url, 1600)}
@@ -1343,9 +1343,8 @@ export default function Gallery() {
                     transformOrigin: 'center center',
                     transition: 'transform 0.3s ease',
                   }}
-                  className={`w-auto max-w-full max-h-[74vh] object-contain ${
-                    lightboxZoomed ? 'cursor-zoom-out' : 'cursor-zoom-in'
-                  }`}
+                  className={`w-auto max-w-full max-h-[74vh] object-contain ${lightboxZoomed ? 'cursor-zoom-out' : 'cursor-zoom-in'
+                    }`}
                 />
               </div>
               <div
@@ -1367,11 +1366,10 @@ export default function Gallery() {
                     </span>
                   )}
                   <a
-                    href={`https://wa.me/${
-                      import.meta.env.VITE_WHATSAPP_NUMBER || '919876543210'
-                    }?text=Hi OM Digital, I loved this photo from your portfolio: ${encodeURIComponent(
-                      lightboxPhoto.alt
-                    )}`}
+                    href={`https://wa.me/${import.meta.env.VITE_WHATSAPP_NUMBER || '919876543210'
+                      }?text=Hi OM Digital, I loved this photo from your portfolio: ${encodeURIComponent(
+                        lightboxPhoto.alt
+                      )}`}
                     target="_blank"
                     rel="noreferrer"
                     style={{
@@ -1461,11 +1459,10 @@ export default function Gallery() {
                 onClick={(e) => e.stopPropagation()}
               >
                 <div
-                  className={`relative bg-[#101010] rounded-2xl overflow-hidden border border-[#D4AF37]/50 shadow-2xl w-full ${
-                    activeVideo.isReel
+                  className={`relative bg-[#101010] rounded-2xl overflow-hidden border border-[#D4AF37]/50 shadow-2xl w-full ${activeVideo.isReel
                       ? 'max-w-[340px] sm:max-w-[380px] aspect-[9/16] max-h-[80vh]'
                       : 'max-w-4xl aspect-video'
-                  }`}
+                    }`}
                 >
                   {ytId ? (
                     <iframe

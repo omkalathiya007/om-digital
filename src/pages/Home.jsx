@@ -48,46 +48,28 @@ export default function Home() {
       <section className="relative w-full min-h-screen flex flex-col items-center justify-center py-24 z-10">
         <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center flex flex-col items-center justify-center">
           {/* Badge */}
-          <motion.div
-            initial={{ opacity: 0, scale: 0.85, y: -10 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            transition={{ duration: 0.8 }}
-            className="inline-flex items-center gap-2.5 px-5 py-2 rounded-full bg-[#161616]/80 border border-[#F5E09D]/40 backdrop-blur-md mb-8"
-          >
+          <div className="inline-flex items-center gap-2.5 px-5 py-2 rounded-full bg-[#161616]/80 border border-[#F5E09D]/40 backdrop-blur-md mb-8">
             <Sparkles size={18} className="text-[#F5E09D]" />
             <span className="text-xs sm:text-sm tracking-widest text-[#F5E09D] uppercase font-semibold">
               Master-Crafted Visual Arts
             </span>
-          </motion.div>
+          </div>
 
           {/* Heading with Fluid Typography */}
-          <motion.h1
-            initial={{ opacity: 0, y: 30, filter: 'blur(8px)' }}
-            animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-            transition={{ duration: 1, delay: 0.2 }}
+          <h1
             style={{ fontSize: 'clamp(3rem, 8vw, 7rem)' }}
             className="font-['Playfair_Display'] font-black tracking-tight mb-6 leading-[1.05]"
           >
             <span className="gold-text">OM DIGITAL</span>
-          </motion.h1>
+          </h1>
 
           {/* Tagline */}
-          <motion.p
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 0.5 }}
-            className="text-base sm:text-xl lg:text-2xl text-[#F5F1E8]/85 font-light max-w-2xl mx-auto mb-12 font-['Poppins'] leading-relaxed"
-          >
+          <p className="text-base sm:text-xl lg:text-2xl text-[#F5F1E8]/85 font-light max-w-2xl mx-auto mb-12 font-['Poppins'] leading-relaxed">
             {BUSINESS.tagline}
-          </motion.p>
+          </p>
 
           {/* Action Buttons */}
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8, delay: 0.7 }}
-            className="flex flex-col sm:flex-row items-center justify-center gap-4 w-full sm:w-auto"
-          >
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-4 w-full sm:w-auto">
             <Link to="/gallery" className="btn-gold w-full sm:w-auto">
               <span>View Gallery</span>
               <ArrowRight size={24} />
@@ -95,7 +77,7 @@ export default function Home() {
             <a href="#services" className="btn-ghost w-full sm:w-auto">
               <span>Explore Services</span>
             </a>
-          </motion.div>
+          </div>
         </div>
       </section>
 

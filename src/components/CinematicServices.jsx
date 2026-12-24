@@ -7,6 +7,8 @@ import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { ArrowRight } from 'lucide-react'
 import { SERVICES, PHOTOS } from '../data/sampleData'
+import { useStartup } from '../lib/StartupContext'
+import { getHasUserScrolled } from '../lib/scrollManager'
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -40,6 +42,7 @@ export default function CinematicServices() {
   const progressDotRef = useRef(null)
   const counterRef = useRef(null)
   const lastSceneRef = useRef(1)
+  const { layoutReady } = useStartup()
 
   const [activeIndex, setActiveIndex] = useState(0)
   const [reducedMotion, setReducedMotion] = useState(() =>
@@ -65,7 +68,7 @@ export default function CinematicServices() {
     })
   }, [])
 
-  // Preload background images & listen for reduced-motion / resize
+  // Listen for reduced-motion / resize (debounced refresh handled globally)
   useEffect(() => {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
     const onMqChange = (e) => setReducedMotion(e.matches)
@@ -73,25 +76,20 @@ export default function CinematicServices() {
 
     const onResize = () => {
       setIsMobile(window.innerWidth < 768)
-      ScrollTrigger.refresh()
     }
     window.addEventListener('resize', onResize, { passive: true })
-
-    scenes.forEach((sc) => {
-      const img = new Image()
-      img.onload = () => ScrollTrigger.refresh()
-      img.src = sc.bgUrl
-    })
 
     return () => {
       mq.removeEventListener('change', onMqChange)
       window.removeEventListener('resize', onResize)
     }
-  }, [scenes])
+  }, [])
 
-  // Single GSAP Timeline with ScrollTrigger pinning
+  // Single GSAP Timeline with ScrollTrigger pinning (created once layoutReady is true)
   useEffect(() => {
-    if (reducedMotion || !sectionRef.current) {
+    lastSceneRef.current = 1
+    setActiveIndex(0)
+    if (!layoutReady || reducedMotion || !sectionRef.current) {
       return
     }
 
@@ -186,7 +184,11 @@ export default function CinematicServices() {
           end: isMobile ? '+=240%' : '+=400%',
           invalidateOnRefresh: true,
           snap: {
-            snapTo: 1 / (count - 1),
+            snapTo: (value) => {
+              if (!getHasUserScrolled()) return value
+              const step = 1 / (count - 1)
+              return Math.round(value / step) * step
+            },
             duration: { min: 0.2, max: 0.45 },
             delay: 0.08,
             ease: 'power2.out',
@@ -304,7 +306,7 @@ export default function CinematicServices() {
       ctx.revert()
       stRef.current = null
     }
-  }, [reducedMotion, isMobile, scenes])
+  }, [layoutReady, reducedMotion, isMobile, scenes])
 
   const scrollToScene = useCallback(
     (idx) => {
@@ -392,7 +394,8 @@ export default function CinematicServices() {
             <img
               src={srv.bgUrl}
               alt=""
-              onLoad={() => ScrollTrigger.refresh()}
+              width={1280}
+              height={720}
               className="w-full h-full object-cover"
               draggable={false}
             />
