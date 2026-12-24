@@ -518,7 +518,7 @@ export default function Gallery() {
     <div style={{ color: 'var(--text)' }} className="w-full bg-transparent min-h-screen pt-28">
       <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 md:py-16">
         {/* Header with Title & Department Switcher */}
-        <div className="text-center mb-12">
+        <div className="relative z-10 text-center mb-12">
           <SectionHeading
             title="Portfolio & Productions"
             subtitle="Explore our finest photography collections and high-definition cinematic films & vertical reels."
@@ -607,7 +607,7 @@ export default function Gallery() {
                 id="photo-album-section"
                 ref={photoAlbumRef}
                 style={{ minHeight: 'calc(100svh - 80px)' }}
-                className="pt-8 pb-8 scroll-mt-28 bg-transparent relative"
+                className="pt-8 pb-8 scroll-mt-28 bg-transparent relative z-10"
               >
                 {/* Unique slug-safe anchors pre-rendered for every photo category */}
                 {photoCategories.map((cat) => (
@@ -871,7 +871,7 @@ export default function Gallery() {
                 id="video-grid-section"
                 ref={videoGridRef}
                 style={{ minHeight: 'calc(100svh - 80px)' }}
-                className="pt-8 pb-8 scroll-mt-28 bg-transparent relative"
+                className="pt-8 pb-8 scroll-mt-28 bg-transparent relative z-10"
               >
                 {/* Unique slug-safe anchors pre-rendered for every video category */}
                 {videoCategories.map((cat) => (
