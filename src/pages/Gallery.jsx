@@ -1,5 +1,6 @@
 // src/pages/Gallery.jsx — Dual department gallery with reusable 3D Bookshelf
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { useSearchParams } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import gsap from 'gsap'
@@ -10,11 +11,14 @@ import {
 import SectionHeading from '../components/SectionHeading'
 import Bookshelf3D from '../components/Bookshelf3D'
 import Footer from '../components/Footer'
+import { buildWhatsAppUrl } from '../lib/links'
+import { getBusinessSettings, subscribeBusinessSettings } from '../lib/settingsStore'
 import {
   getIsNavigating,
   setIsNavigating,
   killAllScrollMotion,
   ignoreScrollInputFor,
+  scrollToPosition,
   runSingleScrollTriggerRefresh,
 } from '../lib/scrollManager'
 import {
@@ -51,6 +55,7 @@ export default function Gallery() {
   const [searchParams] = useSearchParams()
   const initialCat = searchParams.get('category')
   const [department, setDepartment] = useState('photo')
+  const [settings, setSettings] = useState(getBusinessSettings)
 
   // Dynamic photo categories & photos (synced with Admin Dashboard via photoStore)
   const [photoCategories, setPhotoCategories] = useState(getPhotoCategories)
@@ -95,18 +100,35 @@ export default function Gallery() {
   }, [])
 
   useEffect(() => {
-    return subscribePhotoStore(() => {
+    const unsubSettings = subscribeBusinessSettings(setSettings)
+    const unsubPhotos = subscribePhotoStore(() => {
       setPhotoCategories(getPhotoCategories())
       setAllPhotos(getStoredPhotos())
     })
-  }, [])
-
-  useEffect(() => {
-    return subscribeVideoStore(() => {
+    const unsubVideos = subscribeVideoStore(() => {
       setVideoCategories(getVideoCategories())
       setAllVideos(getStoredVideos())
     })
+    return () => {
+      unsubSettings()
+      unsubPhotos()
+      unsubVideos()
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    }
   }, [])
+
+  // Lock background scroll while a photo or video modal is open
+  useEffect(() => {
+    const modalOpen = Boolean(lightboxPhoto || activeVideo)
+    if (!modalOpen) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    if (window.__omLenis) window.__omLenis.stop()
+    return () => {
+      document.body.style.overflow = prevOverflow
+      if (window.__omLenis) window.__omLenis.start()
+    }
+  }, [lightboxPhoto, activeVideo])
 
   // Reset both departments to "All" when switching tabs
   const handleSwitchDepartment = useCallback((nextDept) => {
@@ -244,10 +266,7 @@ export default function Gallery() {
         const maxScroll = ScrollTrigger.maxScroll(window)
         const target = Math.max(0, Math.min(Math.round(rawTarget), maxScroll))
 
-        if (window.__omLenis) {
-          window.__omLenis.scrollTo(target, { immediate: true, force: true })
-        }
-        window.scrollTo({ top: target, behavior: 'instant' })
+        scrollToPosition(target, { immediate: true })
 
         gsap.fromTo(
           listEl,
@@ -265,10 +284,7 @@ export default function Gallery() {
                 0,
                 Math.min(Math.round(window.scrollY + diff), ScrollTrigger.maxScroll(window))
               )
-              if (window.__omLenis) {
-                window.__omLenis.scrollTo(corrected, { immediate: true, force: true })
-              }
-              window.scrollTo({ top: corrected, behavior: 'instant' })
+              scrollToPosition(corrected, { immediate: true })
             }
 
             window.clearTimeout(lockCapTimer)
@@ -286,6 +302,19 @@ export default function Gallery() {
   const scrollToPhotoAlbum = useCallback(
     (categoryId) => openAlbum(categoryId, 'photo'),
     [openAlbum]
+  )
+
+  const handlePhotoBookHover = useCallback(
+    (_, idx) => preloadPhotoCategory(photoCategories[idx]),
+    [preloadPhotoCategory, photoCategories]
+  )
+
+  const handlePhotoOpenAction = useCallback(
+    (item, _idx, categoryId, shelfTrigger) => {
+      const resolvedId = categoryId || item?.id
+      scrollToPhotoAlbum(resolvedId, shelfTrigger)
+    },
+    [scrollToPhotoAlbum]
   )
 
   const scrollBackToPhotoShelf = useCallback(() => {
@@ -327,8 +356,8 @@ export default function Gallery() {
         goNextPhoto()
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [lightboxPhoto, goPrevPhoto, goNextPhoto])
 
   // ────────────────── VIDEO DEPARTMENT DATA ──────────────────
@@ -432,6 +461,19 @@ export default function Gallery() {
     [openAlbum]
   )
 
+  const handleVideoBookHover = useCallback(
+    (_, idx) => preloadVideoCategory(videoCategories[idx]),
+    [preloadVideoCategory, videoCategories]
+  )
+
+  const handleVideoOpenAction = useCallback(
+    (item, _idx, categoryId, shelfTrigger) => {
+      const resolvedId = categoryId || item?.id
+      scrollToVideoGrid(resolvedId, shelfTrigger)
+    },
+    [scrollToVideoGrid]
+  )
+
   const scrollBackToShelf = useCallback(() => {
     window.dispatchEvent(
       new CustomEvent('om-bookshelf-return', {
@@ -468,8 +510,8 @@ export default function Gallery() {
         goNextVideo()
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [activeVideo, goPrevVideo, goNextVideo])
 
   return (
@@ -550,12 +592,9 @@ export default function Gallery() {
                   subtitle="Scroll or tap a book to open an album"
                   items={photoBookshelfItems}
                   activeIndex={safePhotoCatIdx}
-                  onActiveChange={(idx) => setActivePhotoCatIdx(idx)}
-                  onBookHover={(_, idx) => preloadPhotoCategory(photoCategories[idx])}
-                  onOpenAction={(item, _idx, categoryId, shelfTrigger) => {
-                    const resolvedId = categoryId || item?.id
-                    scrollToPhotoAlbum(resolvedId, shelfTrigger)
-                  }}
+                  onActiveChange={setActivePhotoCatIdx}
+                  onBookHover={handlePhotoBookHover}
+                  onOpenAction={handlePhotoOpenAction}
                   showPlayIcon={false}
                   showFormatBadge={false}
                   ctaLabel="Open Album"
@@ -614,7 +653,7 @@ export default function Gallery() {
                           color: '#F5E6BE',
                           backgroundColor: '#242424',
                         }}
-                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full border text-sm font-['Poppins'] font-medium hover:border-[#D4AF37] transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2.5 rounded-full border text-sm font-['Poppins'] font-medium hover:border-[#D4AF37] transition-colors cursor-pointer"
                       >
                         <span>Show all</span>
                       </button>
@@ -628,7 +667,7 @@ export default function Gallery() {
                         color: '#F5E6BE',
                         backgroundColor: '#242424',
                       }}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full border text-sm font-['Poppins'] font-medium hover:border-[#D4AF37] transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-full border text-sm font-['Poppins'] font-medium hover:border-[#D4AF37] transition-colors cursor-pointer"
                     >
                       <ArrowUp size={16} />
                       <span>Back to shelf</span>
@@ -657,7 +696,7 @@ export default function Gallery() {
                           borderColor: 'rgba(212, 175, 55, 0.25)',
                         }
                     }
-                    className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${isAllPhotos ? 'font-semibold' : 'border hover:border-[#D4AF37]'
+                    className={`min-h-[44px] px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${isAllPhotos ? 'font-semibold' : 'border hover:border-[#D4AF37]'
                       }`}
                   >
                     All
@@ -682,7 +721,7 @@ export default function Gallery() {
                               borderColor: 'rgba(212, 175, 55, 0.25)',
                             }
                         }
-                        className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${isSelected ? 'font-semibold' : 'border hover:border-[#D4AF37]'
+                        className={`min-h-[44px] px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${isSelected ? 'font-semibold' : 'border hover:border-[#D4AF37]'
                           }`}
                       >
                         {cat.name}
@@ -792,7 +831,7 @@ export default function Gallery() {
                         color: '#F5E6BE',
                         borderColor: 'rgba(212, 175, 55, 0.35)',
                       }}
-                      className="px-6 py-2.5 rounded-full border text-sm font-semibold cursor-pointer hover:border-[#D4AF37] transition-colors"
+                      className="min-h-[44px] px-6 py-2.5 rounded-full border text-sm font-semibold cursor-pointer hover:border-[#D4AF37] transition-colors"
                     >
                       Load more ({remainingPhotos} remaining)
                     </button>
@@ -817,12 +856,9 @@ export default function Gallery() {
                   subtitle="Scroll or tap a book to explore films & reels"
                   items={bookshelfItems}
                   activeIndex={safeVideoCatIdx}
-                  onActiveChange={(idx) => setActiveVideoCatIdx(idx)}
-                  onBookHover={(_, idx) => preloadVideoCategory(videoCategories[idx])}
-                  onOpenAction={(item, _idx, categoryId, shelfTrigger) => {
-                    const resolvedId = categoryId || item?.id
-                    scrollToVideoGrid(resolvedId, shelfTrigger)
-                  }}
+                  onActiveChange={setActiveVideoCatIdx}
+                  onBookHover={handleVideoBookHover}
+                  onOpenAction={handleVideoOpenAction}
                   showPlayIcon={true}
                   showFormatBadge={true}
                   ctaLabel="Watch Videos"
@@ -881,7 +917,7 @@ export default function Gallery() {
                           color: '#F5E6BE',
                           backgroundColor: '#242424',
                         }}
-                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full border text-sm font-['Poppins'] font-medium hover:border-[#D4AF37] transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2.5 rounded-full border text-sm font-['Poppins'] font-medium hover:border-[#D4AF37] transition-colors cursor-pointer"
                       >
                         <span>Show all</span>
                       </button>
@@ -895,7 +931,7 @@ export default function Gallery() {
                         color: '#F5E6BE',
                         backgroundColor: '#242424',
                       }}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full border text-sm font-['Poppins'] font-medium hover:border-[#D4AF37] transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-full border text-sm font-['Poppins'] font-medium hover:border-[#D4AF37] transition-colors cursor-pointer"
                     >
                       <ArrowUp size={16} />
                       <span>Back to shelf</span>
@@ -924,7 +960,7 @@ export default function Gallery() {
                           borderColor: 'rgba(212, 175, 55, 0.25)',
                         }
                     }
-                    className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${isAllVideos ? 'font-semibold' : 'border hover:border-[#D4AF37]'
+                    className={`min-h-[44px] px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${isAllVideos ? 'font-semibold' : 'border hover:border-[#D4AF37]'
                       }`}
                   >
                     All
@@ -949,7 +985,7 @@ export default function Gallery() {
                               borderColor: 'rgba(212, 175, 55, 0.25)',
                             }
                         }
-                        className={`px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${isSelected ? 'font-semibold' : 'border hover:border-[#D4AF37]'
+                        className={`min-h-[44px] px-4 py-2 rounded-full text-xs sm:text-sm font-['Poppins'] font-medium transition-colors cursor-pointer ${isSelected ? 'font-semibold' : 'border hover:border-[#D4AF37]'
                           }`}
                       >
                         {cat.name}
@@ -1242,7 +1278,7 @@ export default function Gallery() {
                         color: '#F5E6BE',
                         borderColor: 'rgba(212, 175, 55, 0.35)',
                       }}
-                      className="px-6 py-2.5 rounded-full border text-sm font-semibold cursor-pointer hover:border-[#D4AF37] transition-colors"
+                      className="min-h-[44px] px-6 py-2.5 rounded-full border text-sm font-semibold cursor-pointer hover:border-[#D4AF37] transition-colors"
                     >
                       Load more ({remainingVideos} remaining)
                     </button>
@@ -1254,14 +1290,14 @@ export default function Gallery() {
         </AnimatePresence>
       </div>
 
-      {/* ────────────────── PHOTO LIGHTBOX MODAL ────────────────── */}
+      {/* ────────────────── PHOTO LIGHTBOX MODAL (portal at z-150) ────────────────── */}
+      {typeof document !== 'undefined' && createPortal(
       <AnimatePresence>
         {lightboxPhoto && (
           <motion.div
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
+            animate={{ opacity: 1, transition: { duration: 0.16 } }}
+            exit={{ opacity: 0, transition: { duration: 0.12 } }}
             style={{ backgroundColor: 'rgba(16, 16, 16, 0.95)' }}
             className="lightbox-overlay p-4 backdrop-blur-md"
             onClick={() => {
@@ -1294,7 +1330,7 @@ export default function Gallery() {
                   borderColor: 'rgba(212, 175, 55, 0.35)',
                   color: '#D4AF37',
                 }}
-                className="p-2.5 rounded-full border hover:border-[#D4AF37] transition-colors cursor-pointer"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center p-2.5 rounded-full border hover:border-[#D4AF37] transition-colors cursor-pointer"
                 aria-label={lightboxZoomed ? 'Zoom out' : 'Zoom in'}
               >
                 {lightboxZoomed ? <ZoomOut size={22} /> : <ZoomIn size={22} />}
@@ -1310,7 +1346,7 @@ export default function Gallery() {
                   borderColor: 'rgba(212, 175, 55, 0.35)',
                   color: '#D4AF37',
                 }}
-                className="p-2.5 rounded-full border hover:border-[#D4AF37] transition-colors cursor-pointer"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center p-2.5 rounded-full border hover:border-[#D4AF37] transition-colors cursor-pointer"
                 aria-label="Close lightbox"
               >
                 <X size={22} />
@@ -1397,17 +1433,17 @@ export default function Gallery() {
                     </span>
                   )}
                   <a
-                    href={`https://wa.me/${import.meta.env.VITE_WHATSAPP_NUMBER || '919876543210'
-                      }?text=Hi OM Digital, I loved this photo from your portfolio: ${encodeURIComponent(
-                        lightboxPhoto.alt
-                      )}`}
+                    href={buildWhatsAppUrl(
+                      settings.whatsapp,
+                      `Hi OM Digital, I loved this photo from your portfolio: ${lightboxPhoto.alt}`
+                    )}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     style={{
                       background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
                       color: '#101010',
                     }}
-                    className="px-4 py-2 rounded-full font-semibold text-sm hover:brightness-110 transition-all"
+                    className="inline-flex items-center min-h-[44px] px-4 py-2 rounded-full font-semibold text-sm hover:brightness-110 transition-all"
                   >
                     Enquire Shoot
                   </a>
@@ -1416,18 +1452,20 @@ export default function Gallery() {
             </div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+      document.body
+      )}
 
-      {/* ────────────────── VIDEO PLAYER POPUP MODAL ────────────────── */}
+      {/* ────────────────── VIDEO PLAYER POPUP MODAL (portal at z-150) ────────────────── */}
+      {typeof document !== 'undefined' && createPortal(
       <AnimatePresence>
         {activeVideo && (() => {
-          const ytId = extractYouTubeId(activeVideo.videoUrl)
+          const ytId = extractYouTubeId(activeVideo.youtubeId || activeVideo.videoUrl)
           return (
             <motion.div
               initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2 }}
+              animate={{ opacity: 1, transition: { duration: 0.16 } }}
+              exit={{ opacity: 0, transition: { duration: 0.12 } }}
               style={{ backgroundColor: 'rgba(16, 16, 16, 0.95)' }}
               className="lightbox-overlay p-4 backdrop-blur-md"
               onClick={() => setActiveVideo(null)}
@@ -1441,7 +1479,7 @@ export default function Gallery() {
                   borderColor: 'rgba(212, 175, 55, 0.35)',
                   color: '#D4AF37',
                 }}
-                className="absolute top-5 right-5 p-2.5 rounded-full border hover:border-[#D4AF37] transition-colors z-20 cursor-pointer"
+                className="absolute top-5 right-5 min-w-[44px] min-h-[44px] flex items-center justify-center p-2.5 rounded-full border hover:border-[#D4AF37] transition-colors z-20 cursor-pointer"
                 aria-label="Close video player"
               >
                 <X size={22} />
@@ -1536,7 +1574,9 @@ export default function Gallery() {
             </motion.div>
           )
         })()}
-      </AnimatePresence>
+      </AnimatePresence>,
+      document.body
+      )}
 
       {/* Gold safety toast if an album target is missing */}
       {toastMessage && (
@@ -1548,7 +1588,7 @@ export default function Gallery() {
             color: '#101010',
             boxShadow: '0 10px 30px rgba(212, 175, 55, 0.35)',
           }}
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[1100] px-5 py-2.5 rounded-full font-['Poppins'] text-sm font-semibold pointer-events-none"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[190] px-5 py-2.5 rounded-full font-['Poppins'] text-sm font-semibold pointer-events-none"
         >
           {toastMessage}
         </div>

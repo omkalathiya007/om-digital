@@ -7,7 +7,6 @@ import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { Play, Film, ChevronLeft, ChevronRight } from 'lucide-react'
 import { toWebPThumb } from '../lib/videoStore'
-import { scrollToTarget } from './SmoothScroll'
 import { useStartup } from '../lib/StartupContext'
 import {
   getHasUserScrolled,
@@ -15,6 +14,8 @@ import {
   setIsNavigating,
   killAllScrollMotion,
   ignoreScrollInputFor,
+  scrollToPosition,
+  scrollToElement,
 } from '../lib/scrollManager'
 
 gsap.registerPlugin(ScrollTrigger)
@@ -140,13 +141,17 @@ export default function Bookshelf3D({
   const hasPlayedEntryRef = useRef(false)
   const isPointerOverCtaRef = useRef(false)
   const pointerDownRef = useRef(null)
-  const settleTimerRef = useRef(null)
-  const lastSettledRef = useRef(true)
+  const onActiveChangeRef = useRef(onActiveChange)
+  const onOpenActionRef = useRef(onOpenAction)
+
+  useEffect(() => {
+    onActiveChangeRef.current = onActiveChange
+    onOpenActionRef.current = onOpenAction
+  })
 
   const { layoutReady, entryRevealReady } = useStartup()
 
   const [internalIndex, setInternalIndex] = useState(0)
-  const [isCtaActive, setIsCtaActive] = useState(true)
   const [viewportMode, setViewportMode] = useState(getViewportMode)
   const [isOnScreen, setIsOnScreen] = useState(false)
   const [reducedMotion, setReducedMotion] = useState(() =>
@@ -168,11 +173,11 @@ export default function Bookshelf3D({
       if (controlledIndex === undefined) {
         setInternalIndex(clamped)
       }
-      if (onActiveChange) {
-        onActiveChange(clamped)
+      if (onActiveChangeRef.current) {
+        onActiveChangeRef.current(clamped)
       }
     },
-    [controlledIndex, count, onActiveChange]
+    [controlledIndex, count]
   )
 
   const isMobile = viewportMode === 'mobile'
@@ -226,27 +231,6 @@ export default function Bookshelf3D({
         const spineEl = spineElsRef.current[i]
         if (spineEl) {
           spineEl.style.pointerEvents = isCenterBook ? 'none' : 'auto'
-        }
-      }
-
-      // Settle detection: |d| < 0.02 activates the flat CTA button within 80ms
-      const nearestD = Math.abs(activeFloat - Math.round(activeFloat))
-      if (nearestD < 0.02) {
-        if (!lastSettledRef.current && !settleTimerRef.current) {
-          settleTimerRef.current = window.setTimeout(() => {
-            settleTimerRef.current = null
-            lastSettledRef.current = true
-            setIsCtaActive(true)
-          }, 80)
-        }
-      } else {
-        if (settleTimerRef.current) {
-          window.clearTimeout(settleTimerRef.current)
-          settleTimerRef.current = null
-        }
-        if (lastSettledRef.current && !isPointerOverCtaRef.current) {
-          lastSettledRef.current = false
-          setIsCtaActive(false)
         }
       }
 
@@ -326,9 +310,9 @@ export default function Bookshelf3D({
       }
     })
 
-    // Ensure shelf stage starts at full brightness and book 0 is open
+    // Ensure shelf stage starts at full brightness and preserves current float pose on init
     gsap.set(shelfStageRef.current, { scale: 1, opacity: 1, y: 0 })
-    applyFloatPose(0)
+    applyFloatPose(Math.min(Math.max(activeFloatRef.current, 0), Math.max(count - 1, 0)))
   }, [count, reducedMotion, dims, applyFloatPose])
 
   // Play transform-only entry animation ONCE after loading screen is gone
@@ -398,7 +382,7 @@ export default function Bookshelf3D({
           ease: 'power2.out',
         },
         onUpdate: (self) => {
-          if (getIsNavigating() || isNavigatingToAlbumRef.current || isPointerOverCtaRef.current) {
+          if (getIsNavigating() || isNavigatingToAlbumRef.current) {
             return
           }
           const p = Math.min(Math.max(self.progress, 0), 1)
@@ -460,14 +444,10 @@ export default function Bookshelf3D({
         const targetProgress = (clamped / (count - 1)) * bookPhase
         const targetY = st.start + (st.end - st.start) * targetProgress
         animateFloatTo(clamped)
-        if (window.__omLenis) {
-          window.__omLenis.scrollTo(targetY)
-        } else {
-          window.scrollTo({ top: targetY, behavior: 'smooth' })
-        }
+        scrollToPosition(targetY, { immediate: true })
         window.setTimeout(() => {
           isProgrammaticScrollRef.current = false
-        }, 700)
+        }, 480)
       } else {
         animateFloatTo(clamped)
       }
@@ -485,11 +465,11 @@ export default function Bookshelf3D({
 
       const resolvedIdx = typeof idx === 'number' && !Number.isNaN(idx) ? idx : activeIndex
       const item = items.find((it) => String(it.id) === String(categoryId)) || items[resolvedIdx]
-      if (!item || !onOpenAction) return
+      if (!item || !onOpenActionRef.current) return
 
-      onOpenAction(item, resolvedIdx, categoryId || item.id, stRef.current)
+      onOpenActionRef.current(item, resolvedIdx, categoryId || item.id, stRef.current)
     },
-    [items, activeIndex, onOpenAction]
+    [items, activeIndex]
   )
 
   // Listen for "Back to shelf" requests so we return instantly to the exact open book
@@ -520,12 +500,9 @@ export default function Bookshelf3D({
         const bookPhase = 0.88
         const targetProgress = (clamped / (count - 1)) * bookPhase
         const targetY = Math.max(0, Math.round(st.start + (st.end - st.start) * targetProgress))
-        if (window.__omLenis) {
-          window.__omLenis.scrollTo(targetY, { immediate: true, force: true })
-        }
-        window.scrollTo({ top: targetY, behavior: 'instant' })
+        scrollToPosition(targetY, { immediate: true })
       } else if (sectionRef.current) {
-        scrollToTarget(sectionRef.current, -80, true)
+        scrollToElement(sectionRef.current, { offset: -80, immediate: true })
       }
 
       window.requestAnimationFrame(() => {
@@ -674,7 +651,7 @@ export default function Bookshelf3D({
                         }}
                         onClick={(e) => {
                           e.stopPropagation()
-                          triggerOpenFromElement(e.currentTarget)
+                          triggerOpenFromData(item.id, idx)
                         }}
                         style={{ background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)', color: '#101010' }}
                         className="min-h-[44px] text-xs py-2.5 px-4 mt-1 self-start rounded-xl font-semibold inline-flex items-center gap-1.5 shadow-md cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4AF37]"
@@ -719,7 +696,7 @@ export default function Bookshelf3D({
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       aria-label={title}
-      className={`relative w-full bg-transparent overflow-x-clip focus:outline-none flex flex-col justify-center ${isMobile ? 'py-10' : 'min-h-screen py-12'
+      className={`relative z-10 w-full bg-transparent overflow-x-clip focus:outline-none flex flex-col justify-center ${isMobile ? 'py-10' : 'min-h-screen py-12'
         }`}
     >
       {/* Soft gold spotlight at top + vignette (no bright panel behind shelf) */}
@@ -779,12 +756,12 @@ export default function Bookshelf3D({
                 ref={(el) => {
                   bookElsRef.current[idx] = el
                 }}
-                role="button"
-                tabIndex={0}
+                role={isOpen ? undefined : 'button'}
+                tabIndex={isOpen ? -1 : 0}
+                aria-hidden={isOpen ? true : undefined}
                 data-category-id={item.id}
                 data-book-index={idx}
-                aria-label={`${String(idx + 1).padStart(2, '0')} ${item.label}, ${item.countText}`}
-                aria-expanded={isOpen}
+                aria-label={isOpen ? undefined : `${String(idx + 1).padStart(2, '0')} ${item.label}, ${item.countText}`}
                 onMouseEnter={() => {
                   if (onBookHover) onBookHover(item, idx)
                 }}
@@ -1066,11 +1043,6 @@ export default function Bookshelf3D({
                   onPointerEnter={() => {
                     isPointerOverCtaRef.current = true
                     if (onBookHover) onBookHover(items[activeIndex], activeIndex)
-                    if (Math.abs(activeFloatRef.current - activeIndex) < 0.2) {
-                      applyFloatPose(activeIndex)
-                      lastSettledRef.current = true
-                      setIsCtaActive(true)
-                    }
                   }}
                   onPointerLeave={() => {
                     isPointerOverCtaRef.current = false
@@ -1096,11 +1068,14 @@ export default function Bookshelf3D({
                       e.clientX <= rect.right &&
                       e.clientY >= rect.top &&
                       e.clientY <= rect.bottom
-                    if (dist <= 16 || inside) {
+                    if (dist <= 20 || inside) {
                       triggerOpenFromData(down.categoryId, down.idx)
                     }
                   }}
-                  onClick={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    triggerOpenFromData(e.currentTarget.dataset.categoryId, Number(e.currentTarget.dataset.bookIndex))
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault()
@@ -1112,8 +1087,7 @@ export default function Bookshelf3D({
                     background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
                     color: '#101010',
                     boxShadow: '0 0 30px rgba(212, 175, 55, 0.45)',
-                    pointerEvents: isCtaActive ? 'auto' : 'none',
-                    opacity: isCtaActive ? 1 : 0.75,
+                    pointerEvents: 'auto',
                   }}
                   className={`${
                     isMobile ? 'w-14 h-14' : 'w-16 h-16'
@@ -1134,11 +1108,6 @@ export default function Bookshelf3D({
                 onPointerEnter={() => {
                   isPointerOverCtaRef.current = true
                   if (onBookHover) onBookHover(items[activeIndex], activeIndex)
-                  if (Math.abs(activeFloatRef.current - activeIndex) < 0.2) {
-                    applyFloatPose(activeIndex)
-                    lastSettledRef.current = true
-                    setIsCtaActive(true)
-                  }
                 }}
                 onPointerLeave={() => {
                   isPointerOverCtaRef.current = false
@@ -1164,11 +1133,14 @@ export default function Bookshelf3D({
                     e.clientX <= rect.right &&
                     e.clientY >= rect.top &&
                     e.clientY <= rect.bottom
-                  if (dist <= 16 || inside) {
+                  if (dist <= 20 || inside) {
                     triggerOpenFromData(down.categoryId, down.idx)
                   }
                 }}
-                onClick={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  triggerOpenFromData(e.currentTarget.dataset.categoryId, Number(e.currentTarget.dataset.bookIndex))
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault()
@@ -1180,8 +1152,7 @@ export default function Bookshelf3D({
                   background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
                   color: '#101010',
                   boxShadow: '0 10px 24px rgba(0, 0, 0, 0.45)',
-                  pointerEvents: isCtaActive ? 'auto' : 'none',
-                  opacity: isCtaActive ? 1 : 0.78,
+                  pointerEvents: 'auto',
                 }}
                 className="w-full min-h-[48px] py-3 px-4 rounded-xl font-['Poppins'] font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 hover:brightness-110 active:scale-[0.98] active:brightness-95 transition-all duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4AF37]"
               >
@@ -1215,7 +1186,7 @@ export default function Bookshelf3D({
       </div>
 
       {/* ── Bottom Controls: Prev/Next Arrows, Dots & Counter ── */}
-      <div className="relative z-20 flex items-center justify-center gap-4 sm:gap-6 mt-5 px-4">
+      <div className="relative z-20 flex flex-wrap items-center justify-center gap-3 sm:gap-5 mt-5 px-4">
         <button
           type="button"
           onClick={() => handleSelectBook(activeIndex - 1)}
@@ -1226,30 +1197,34 @@ export default function Bookshelf3D({
             borderColor: 'rgba(212, 175, 55, 0.3)',
             color: '#D4AF37',
           }}
-          className="w-9 h-9 rounded-full border flex items-center justify-center hover:border-[#D4AF37] disabled:opacity-35 disabled:cursor-not-allowed transition-all cursor-pointer"
+          className="w-11 h-11 rounded-full border flex items-center justify-center hover:border-[#D4AF37] disabled:opacity-35 disabled:cursor-not-allowed transition-all cursor-pointer shrink-0"
         >
           <ChevronLeft size={18} />
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-0">
           {items.map((item, idx) => (
             <button
               key={item.id}
               type="button"
               onClick={() => handleSelectBook(idx)}
               aria-label={`Select ${item.label}`}
-              style={{
-                backgroundColor: idx === activeIndex ? '#D4AF37' : 'rgba(212, 175, 55, 0.3)',
-              }}
-              className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${idx === activeIndex ? 'w-7' : 'w-2'
-                }`}
-            />
+              className="min-w-[32px] sm:min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full cursor-pointer"
+            >
+              <span
+                style={{
+                  backgroundColor: idx === activeIndex ? '#D4AF37' : 'rgba(212, 175, 55, 0.3)',
+                }}
+                className={`h-2 rounded-full transition-all duration-300 ${idx === activeIndex ? 'w-7' : 'w-2'
+                  }`}
+              />
+            </button>
           ))}
         </div>
 
         <span
           style={{ color: '#D4AF37' }}
-          className="font-['Poppins'] text-xs sm:text-sm font-semibold tracking-widest tabular-nums"
+          className="font-['Poppins'] text-xs sm:text-sm font-semibold tracking-widest tabular-nums shrink-0"
         >
           {String(activeIndex + 1).padStart(2, '0')} / {String(count).padStart(2, '0')}
         </span>
@@ -1264,7 +1239,7 @@ export default function Bookshelf3D({
             borderColor: 'rgba(212, 175, 55, 0.3)',
             color: '#D4AF37',
           }}
-          className="w-9 h-9 rounded-full border flex items-center justify-center hover:border-[#D4AF37] disabled:opacity-35 disabled:cursor-not-allowed transition-all cursor-pointer"
+          className="w-11 h-11 rounded-full border flex items-center justify-center hover:border-[#D4AF37] disabled:opacity-35 disabled:cursor-not-allowed transition-all cursor-pointer shrink-0"
         >
           <ChevronRight size={18} />
         </button>

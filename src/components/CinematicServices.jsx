@@ -8,7 +8,7 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { ArrowRight } from 'lucide-react'
 import { SERVICES, PHOTOS } from '../data/sampleData'
 import { useStartup } from '../lib/StartupContext'
-import { getHasUserScrolled } from '../lib/scrollManager'
+import { getHasUserScrolled, scrollToPosition } from '../lib/scrollManager'
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -88,7 +88,6 @@ export default function CinematicServices() {
   // Single GSAP Timeline with ScrollTrigger pinning (created once layoutReady is true)
   useEffect(() => {
     lastSceneRef.current = 1
-    setActiveIndex(0)
     if (!layoutReady || reducedMotion || !sectionRef.current) {
       return
     }
@@ -310,10 +309,13 @@ export default function CinematicServices() {
 
   const scrollToScene = useCallback(
     (idx) => {
+      const clamped = Math.max(0, Math.min(scenes.length - 1, idx))
+      setActiveIndex(clamped)
+      lastSceneRef.current = clamped + 1
       const st = stRef.current
       if (!st) return
-      const target = st.start + (st.end - st.start) * (idx / (scenes.length - 1))
-      window.scrollTo({ top: target, behavior: 'smooth' })
+      const target = st.start + (st.end - st.start) * (clamped / (scenes.length - 1))
+      scrollToPosition(target, { immediate: true, lockMs: 120 })
     },
     [scenes.length]
   )
@@ -432,11 +434,18 @@ export default function CinematicServices() {
         <div className="relative flex-1 flex items-center">
           {/* 4 Overlaid Service Scenes */}
           <div className="relative w-full md:w-[74%] min-h-[260px] sm:min-h-[340px] flex items-center">
-            {scenes.map((srv, idx) => (
+            {scenes.map((srv, idx) => {
+              const isActive = activeIndex === idx
+              return (
               <div
                 key={srv.id}
                 ref={(el) => {
                   slideRefs.current[idx] = el
+                }}
+                aria-hidden={!isActive}
+                style={{
+                  pointerEvents: isActive ? 'auto' : 'none',
+                  zIndex: isActive ? 10 : 1,
                 }}
                 className="absolute inset-x-0 flex flex-col justify-center"
               >
@@ -447,6 +456,7 @@ export default function CinematicServices() {
                   style={{
                     willChange: 'transform, opacity, filter',
                     transform: 'translateZ(0)',
+                    opacity: idx === 0 ? 1 : 0,
                   }}
                   className="flex items-center gap-3 sm:gap-5 flex-wrap mb-4 sm:mb-6"
                 >
@@ -475,24 +485,26 @@ export default function CinematicServices() {
                   style={{
                     willChange: 'transform, opacity',
                     transform: 'translateZ(0)',
+                    opacity: idx === 0 ? 1 : 0,
                   }}
                 >
                   <p className="font-['Poppins'] text-sm sm:text-lg text-[#A8A29A] max-w-[480px] leading-relaxed mb-6 sm:mb-8">
                     {srv.desc}
                   </p>
-                  <Link to={srv.linkTo} className="btn-gold">
+                  <Link to={srv.linkTo} tabIndex={isActive ? 0 : -1} className="btn-gold">
                     <span>Explore {srv.title}</span>
                     <ArrowRight size={20} />
                   </Link>
                 </div>
               </div>
-            ))}
+              )
+            })}
           </div>
 
           {/* Right Side Vertical Index (Desktop & Tablet) */}
           <nav
             aria-label="Services scene index"
-            className="hidden md:flex flex-col items-end gap-4 ml-auto pl-6 z-20"
+            className="hidden md:flex flex-col items-end gap-2 ml-auto pl-6 z-20"
           >
             {scenes.map((srv, idx) => {
               const isActive = activeIndex === idx
@@ -501,7 +513,7 @@ export default function CinematicServices() {
                   key={srv.id}
                   type="button"
                   onClick={() => scrollToScene(idx)}
-                  className={`flex items-center gap-3 text-right transition-all duration-300 cursor-pointer font-['Poppins'] ${
+                  className={`min-h-[44px] flex items-center gap-3 text-right transition-all duration-300 cursor-pointer font-['Poppins'] ${
                     isActive
                       ? 'text-[#F5E09D] scale-105 font-semibold text-base lg:text-lg'
                       : 'text-[#A8A29A]/70 hover:text-[#F5F1E8] text-sm'
@@ -524,20 +536,24 @@ export default function CinematicServices() {
 
         {/* Bottom Progress Bar, Mobile Dots & Counter */}
         <div className="w-full flex flex-col gap-3">
-          {/* Mobile Dots */}
-          <div className="flex md:hidden items-center justify-center gap-2.5">
+          {/* Mobile Dots (>=44px tap area around sleek 8px bar) */}
+          <div className="flex md:hidden items-center justify-center gap-0.5">
             {scenes.map((srv, idx) => (
               <button
                 key={srv.id}
                 type="button"
                 onClick={() => scrollToScene(idx)}
                 aria-label={`Go to ${srv.title}`}
-                className={`h-2 rounded-full transition-all duration-300 ${
-                  activeIndex === idx
-                    ? 'w-7 bg-[#F5E09D]'
-                    : 'w-2 bg-[#A8A29A]/40'
-                }`}
-              />
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full cursor-pointer"
+              >
+                <span
+                  className={`h-2 rounded-full transition-all duration-300 ${
+                    activeIndex === idx
+                      ? 'w-7 bg-[#F5E09D]'
+                      : 'w-2 bg-[#A8A29A]/40'
+                  }`}
+                />
+              </button>
             ))}
           </div>
 

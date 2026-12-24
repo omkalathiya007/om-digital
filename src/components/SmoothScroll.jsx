@@ -11,22 +11,13 @@ import Lenis from 'lenis'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { motion, useScroll, useSpring } from 'framer-motion'
-import { initScrollEnvironment } from '../lib/scrollManager'
+import { initScrollEnvironment, scrollToElement } from '../lib/scrollManager'
 
 gsap.registerPlugin(ScrollTrigger)
 initScrollEnvironment()
 
-export function scrollToTarget(target, offset = -80, immediate = false) {
-  if (typeof window === 'undefined') return false
-  const el = typeof target === 'string' ? document.querySelector(target) : target
-  if (!el) return false
-  if (window.__omLenis) {
-    window.__omLenis.scrollTo(el, { offset, immediate })
-  } else {
-    const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY + offset)
-    window.scrollTo({ top, behavior: immediate ? 'instant' : 'smooth' })
-  }
-  return true
+export function scrollToTarget(target, offset = -80, immediate = true) {
+  return scrollToElement(target, { offset, immediate })
 }
 
 export default function SmoothScroll({ children }) {
@@ -90,7 +81,8 @@ export default function SmoothScroll({ children }) {
     <>
       {/* ── Scroll Progress Bar at the top of the viewport ── */}
       <motion.div
-        className="fixed top-0 left-0 right-0 h-[3px] bg-gradient-to-r from-[#F5E09D] via-[#f9edb6] to-[#F5E09D] origin-left z-[100] shadow-[0_0_10px_rgba(245,224,157,0.8)]"
+        aria-hidden="true"
+        className="fixed top-0 left-0 right-0 h-[3px] bg-gradient-to-r from-[#F5E09D] via-[#f9edb6] to-[#F5E09D] origin-left z-[55] shadow-[0_0_10px_rgba(245,224,157,0.8)] pointer-events-none"
         style={{ scaleX }}
       />
       {children}

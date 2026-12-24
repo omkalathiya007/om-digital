@@ -1,6 +1,6 @@
 // src/admin/AdminLogin.jsx — Secure Admin Authentication via Supabase
 import React, { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Lock, Mail, Eye, EyeOff, ShieldAlert, ArrowLeft } from 'lucide-react'
 import { supabase } from '../lib/supabase'
@@ -57,14 +57,14 @@ export default function AdminLogin() {
       {/* Subtle Background Glow */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-[#D4AF37]/10 rounded-full blur-[120px] pointer-events-none" />
 
-      {/* Back to Home Button */}
-      <button
-        onClick={() => navigate('/')}
-        className="absolute top-6 left-6 flex items-center gap-2 text-white/50 hover:text-[#D4AF37] text-sm transition-colors"
+      {/* Back to Home Link */}
+      <Link
+        to="/"
+        className="absolute top-6 left-6 min-h-[44px] inline-flex items-center gap-2 px-2 text-white/50 hover:text-[#D4AF37] text-sm transition-colors"
       >
         <ArrowLeft size={16} />
         <span>Return to Website</span>
-      </button>
+      </Link>
 
       {/* Login Card */}
       <motion.div
@@ -129,8 +129,10 @@ export default function AdminLogin() {
               />
               <button
                 type="button"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-pressed={showPassword}
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-white/40 hover:text-white"
+                className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-white/40 hover:text-white cursor-pointer"
               >
                 {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>

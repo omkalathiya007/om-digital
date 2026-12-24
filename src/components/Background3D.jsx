@@ -19,7 +19,7 @@ function GradientFallback() {
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: -10,
+        zIndex: 0,
         background: 'linear-gradient(180deg, #0A0A0A 0%, #161616 100%)',
         pointerEvents: 'none',
       }}
@@ -39,19 +39,21 @@ export default function Background3D() {
   try {
     const c = document.createElement('canvas')
     webglOk = !!(c.getContext('webgl') || c.getContext('experimental-webgl'))
-  } catch (_) {}
+  } catch {
+    webglOk = false
+  }
 
   if (!webglOk) return <GradientFallback />
 
   return (
     <div
       aria-hidden="true"
-      className="fixed inset-0 w-full h-full -z-10 pointer-events-none"
+      className="fixed inset-0 w-full h-full z-0 pointer-events-none"
       style={{ background: 'linear-gradient(180deg, #0A0A0A 0%, #161616 100%)' }}
     >
       <Suspense fallback={<GradientFallback />}>
         <Canvas
-          style={{ width: '100%', height: '100%', display: 'block' }}
+          style={{ width: '100%', height: '100%', display: 'block', pointerEvents: 'none' }}
           camera={{ position: [0, 0, 6], fov: 45 }}
           dpr={[1, 1.5]}
           gl={{ antialias: true, alpha: true }}

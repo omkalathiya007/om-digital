@@ -13,6 +13,9 @@ import {
   runSingleScrollTriggerRefresh,
   setupUserScrollListeners,
   setupDebouncedResizeListeners,
+  scrollToPosition,
+  scrollToElement,
+  releaseAllScrollLocks,
 } from './scrollManager'
 import { PHOTOS, SERVICES } from '../data/sampleData'
 import {
@@ -92,9 +95,10 @@ function decodeImageUrl(url) {
 
 export function StartupProvider({ children }) {
   const location = useLocation()
-  const isFirstVisitRef = useRef(
-    typeof window !== 'undefined' && !window.sessionStorage.getItem('om_visited')
+  const [initialVisited] = useState(
+    () => typeof window !== 'undefined' && Boolean(window.sessionStorage.getItem('om_visited'))
   )
+  const isFirstVisitRef = useRef(!initialVisited)
   const isFirstRouteMountRef = useRef(true)
 
   const [layoutReady, setLayoutReady] = useState(false)
@@ -103,7 +107,7 @@ export function StartupProvider({ children }) {
     visible: !location.pathname.startsWith('/admin'),
     fading: false,
     progress: 0,
-    isRouteTransition: !isFirstVisitRef.current,
+    isRouteTransition: initialVisited,
   }))
 
   // Global one-time setup: scroll environment, user input listeners, debounced resize listeners
@@ -142,9 +146,8 @@ export function StartupProvider({ children }) {
     // Step 2: Known state — scroll to 0, reset user-scroll flag, lock scrolling
     resetHasUserScrolled()
     resetScrollTriggerRefreshCount()
-    window.scrollTo(0, 0)
+    scrollToPosition(0, { immediate: true })
     if (window.__omLenis) {
-      window.__omLenis.scrollTo(0, { immediate: true })
       window.__omLenis.stop()
     }
     document.body.style.overflow = 'hidden'
@@ -236,25 +239,8 @@ export function StartupProvider({ children }) {
                 }
 
                 // Step 3.4: Unlock scrolling & play entry reveal once after loading screen is gone
-                document.body.style.overflow = ''
-                if (window.__omLenis) {
-                  window.__omLenis.start()
-                }
+                releaseAllScrollLocks()
                 setEntryRevealReady(true)
-
-                // Handle URL hash scroll only after everything is ready
-                if (location.hash) {
-                  const targetEl = document.querySelector(location.hash)
-                  if (targetEl) {
-                    window.requestAnimationFrame(() => {
-                      if (window.__omLenis) {
-                        window.__omLenis.scrollTo(targetEl, { offset: -80 })
-                      } else {
-                        targetEl.scrollIntoView({ behavior: 'smooth' })
-                      }
-                    })
-                  }
-                }
               }, fadeDurationMs)
             }, waitMin)
           })
@@ -265,9 +251,19 @@ export function StartupProvider({ children }) {
     return () => {
       cancelled = true
       window.clearTimeout(hardFailsafeTimer)
-      document.body.style.overflow = ''
+      releaseAllScrollLocks()
     }
-  }, [location.pathname, location.hash])
+    // Intentionally exclude location.hash so in-page anchor links never re-trigger the loader
+  }, [location.pathname])
+
+  // Lightweight hash scroll on same-page anchor navigation (no loader, no scroll lock)
+  useEffect(() => {
+    if (!entryRevealReady || !location.hash || location.pathname.startsWith('/admin')) return
+    const raf = window.requestAnimationFrame(() => {
+      scrollToElement(location.hash, { offset: -80, immediate: true })
+    })
+    return () => window.cancelAnimationFrame(raf)
+  }, [location.hash, location.pathname, entryRevealReady])
 
   return (
     <StartupContext.Provider

@@ -1,13 +1,16 @@
 // src/lib/scrollManager.js
-// Centralized scroll initialization, user-scroll gating, and debounced ScrollTrigger refresh.
+// Centralized scroll helper, navigation lock (with 1s safety timeout), and debounced ScrollTrigger refresh.
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 
 gsap.registerPlugin(ScrollTrigger)
 
+const MAX_LOCK_MS = 1000
+
 let initialized = false
 let hasUserScrolled = false
 let isNavigating = false
+let navSafetyTimer = null
 let refreshTimer = null
 let refreshCount = 0
 let inputIgnoreCleanup = null
@@ -42,7 +45,45 @@ export function getIsNavigating() {
 }
 
 export function setIsNavigating(val) {
-  isNavigating = Boolean(val)
+  const next = Boolean(val)
+  isNavigating = next
+  if (navSafetyTimer) {
+    window.clearTimeout(navSafetyTimer)
+    navSafetyTimer = null
+  }
+  if (next && typeof window !== 'undefined') {
+    // Safety timeout: never allow a navigation lock to stay stuck > 1s
+    navSafetyTimer = window.setTimeout(() => {
+      navSafetyTimer = null
+      isNavigating = false
+      cleanupScrollInputIgnore()
+      if (window.__omLenis && document.body.style.overflow !== 'hidden') {
+        window.__omLenis.start()
+      }
+    }, MAX_LOCK_MS)
+  }
+}
+
+export function cleanupScrollInputIgnore() {
+  if (inputIgnoreCleanup) {
+    inputIgnoreCleanup()
+    inputIgnoreCleanup = null
+  }
+  if (inputIgnoreTimer) {
+    window.clearTimeout(inputIgnoreTimer)
+    inputIgnoreTimer = null
+  }
+}
+
+export function releaseAllScrollLocks() {
+  setIsNavigating(false)
+  cleanupScrollInputIgnore()
+  if (typeof document !== 'undefined') {
+    document.body.style.overflow = ''
+  }
+  if (typeof window !== 'undefined' && window.__omLenis) {
+    window.__omLenis.start()
+  }
 }
 
 export function killAllScrollMotion() {
@@ -55,16 +96,11 @@ export function killAllScrollMotion() {
   if (document.body) gsap.killTweensOf(document.body)
 }
 
-export function ignoreScrollInputFor(ms = 400) {
+export function ignoreScrollInputFor(ms = 350) {
   if (typeof window === 'undefined') return
-  if (inputIgnoreCleanup) {
-    inputIgnoreCleanup()
-    inputIgnoreCleanup = null
-  }
-  if (inputIgnoreTimer) {
-    window.clearTimeout(inputIgnoreTimer)
-    inputIgnoreTimer = null
-  }
+  cleanupScrollInputIgnore()
+  const safeMs = Math.min(Math.max(Number(ms) || 0, 0), MAX_LOCK_MS)
+  if (safeMs === 0) return
 
   const blockInput = (e) => {
     e.preventDefault()
@@ -80,12 +116,50 @@ export function ignoreScrollInputFor(ms = 400) {
   }
 
   inputIgnoreTimer = window.setTimeout(() => {
-    if (inputIgnoreCleanup) {
-      inputIgnoreCleanup()
-      inputIgnoreCleanup = null
-    }
-    inputIgnoreTimer = null
-  }, ms)
+    cleanupScrollInputIgnore()
+  }, safeMs)
+}
+
+/**
+ * Single programmatic scroll helper used by all components.
+ * Uses instant jumps by default and optional lock duration (capped at 1s).
+ */
+export function scrollToPosition(top, { immediate = true, lockMs = 0 } = {}) {
+  if (typeof window === 'undefined') return false
+  const clampedTop = Math.max(0, Math.round(top))
+
+  if (lockMs > 0) {
+    setIsNavigating(true)
+    killAllScrollMotion()
+    ignoreScrollInputFor(lockMs)
+  }
+
+  if (window.__omLenis) {
+    window.__omLenis.scrollTo(clampedTop, { immediate, force: true })
+  }
+  window.scrollTo({
+    top: clampedTop,
+    behavior: immediate ? 'instant' : 'smooth',
+  })
+
+  if (lockMs > 0) {
+    window.setTimeout(() => {
+      cleanupScrollInputIgnore()
+      if (window.__omLenis && document.body.style.overflow !== 'hidden') {
+        window.__omLenis.start()
+      }
+      setIsNavigating(false)
+    }, Math.min(lockMs, MAX_LOCK_MS))
+  }
+  return true
+}
+
+export function scrollToElement(target, { offset = -80, immediate = true, lockMs = 0 } = {}) {
+  if (typeof window === 'undefined') return false
+  const el = typeof target === 'string' ? document.querySelector(target) : target
+  if (!el) return false
+  const top = el.getBoundingClientRect().top + window.scrollY + offset
+  return scrollToPosition(top, { immediate, lockMs })
 }
 
 export function getScrollTriggerRefreshCount() {
@@ -116,7 +190,7 @@ export function scheduleDebouncedRefresh(delay = 200) {
 }
 
 export function setupUserScrollListeners() {
-  if (typeof window === 'undefined') return () => {}
+  if (typeof window === 'undefined') return () => { }
 
   const onWheel = () => {
     hasUserScrolled = true
@@ -140,7 +214,6 @@ export function setupUserScrollListeners() {
     }
   }
   const onPointerDown = (e) => {
-    // Detect scrollbar drag (pointer near right edge of viewport)
     if (e.clientX >= document.documentElement.clientWidth - 20) {
       hasUserScrolled = true
     }
@@ -160,7 +233,7 @@ export function setupUserScrollListeners() {
 }
 
 export function setupDebouncedResizeListeners() {
-  if (typeof window === 'undefined') return () => {}
+  if (typeof window === 'undefined') return () => { }
 
   const onResize = () => scheduleDebouncedRefresh(200)
   const onOrientation = () => scheduleDebouncedRefresh(200)

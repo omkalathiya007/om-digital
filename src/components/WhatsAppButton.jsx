@@ -1,6 +1,8 @@
 // src/components/WhatsAppButton.jsx — Floating WhatsApp button
-import React from 'react'
+import React, { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
+import { buildWhatsAppUrl } from '../lib/links'
+import { getBusinessSettings, subscribeBusinessSettings } from '../lib/settingsStore'
 
 // WhatsApp SVG icon (official green brand icon)
 function WhatsAppIcon() {
@@ -12,8 +14,14 @@ function WhatsAppIcon() {
 }
 
 export default function WhatsAppButton() {
-  const number = import.meta.env.VITE_WHATSAPP_NUMBER || '919876543210'
-  const url    = `https://wa.me/${number}?text=Hi! I'd like to enquire about OM Digital services.`
+  const [settings, setSettings] = useState(getBusinessSettings)
+
+  useEffect(() => subscribeBusinessSettings(setSettings), [])
+
+  const url = buildWhatsAppUrl(
+    settings.whatsapp,
+    "Hi! I'd like to enquire about OM Digital services."
+  )
 
   return (
     <motion.a
@@ -21,7 +29,7 @@ export default function WhatsAppButton() {
       target="_blank"
       rel="noopener noreferrer"
       aria-label="Chat on WhatsApp"
-      className="fixed bottom-6 right-6 z-50 bg-[#219E10] text-[#0A0A0A] rounded-full p-3 shadow-lg shadow-[#219E10]/30"
+      className="fixed bottom-6 right-6 z-[60] w-12 h-12 min-w-[48px] min-h-[48px] flex items-center justify-center bg-[#219E10] text-[#0A0A0A] rounded-full shadow-lg shadow-[#219E10]/30"
       whileHover={{ scale: 1.1 }}
       whileTap={{ scale: 0.95 }}
       initial={{ opacity: 0, scale: 0 }}

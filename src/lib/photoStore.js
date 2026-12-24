@@ -29,12 +29,13 @@ export function getPhotoCategories() {
 }
 
 export function savePhotoCategories(categories) {
-  if (typeof window === 'undefined') return
+  if (typeof window === 'undefined') return { ok: false, error: 'Storage unavailable' }
   try {
     window.localStorage.setItem(CATEGORIES_KEY, JSON.stringify(categories))
     window.dispatchEvent(new CustomEvent(STORE_EVENT))
-  } catch {
-    // Ignore storage quota errors
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed to save photo categories (storage full?)' }
   }
 }
 
@@ -51,12 +52,13 @@ export function getStoredPhotos() {
 }
 
 export function saveStoredPhotos(photos) {
-  if (typeof window === 'undefined') return
+  if (typeof window === 'undefined') return { ok: false, error: 'Storage unavailable' }
   try {
     window.localStorage.setItem(PHOTOS_KEY, JSON.stringify(photos))
     window.dispatchEvent(new CustomEvent(STORE_EVENT))
-  } catch {
-    // Ignore storage quota errors
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed to save photos (storage full?)' }
   }
 }
 

@@ -1,12 +1,13 @@
 // src/admin/AdminDashboard.jsx — Full Administrative Control Suite
-import React, { useState } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Camera, Video, Settings,
-  LogOut, Plus, Trash2, Save, Check, ArrowUpRight, ArrowUp, ArrowDown
+  LogOut, Plus, Trash2, Save, Check, ArrowUpRight, ArrowUp, ArrowDown, AlertCircle
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
-import { BUSINESS } from '../data/sampleData'
+import { getBusinessSettings, saveBusinessSettings } from '../lib/settingsStore'
+import { sanitizeWhatsAppNumber } from '../lib/links'
 import {
   getPhotoCategories,
   savePhotoCategories,
@@ -29,13 +30,24 @@ export default function AdminDashboard() {
   const navigate = useNavigate()
   const [activeTab, setActiveTab] = useState('photos')
   const [notification, setNotification] = useState('')
+  const [errorMsg, setErrorMsg] = useState('')
+  const [loggingOut, setLoggingOut] = useState(false)
+  const notifyTimerRef = useRef(null)
+  const errorTimerRef = useRef(null)
 
-  // Local state initialized with sample data (allows immediate demo usage even without Supabase connection)
+  // Local state backed by localStorage stores (allows immediate usage and syncs live with public site)
   const [photosList, setPhotosList] = useState(getStoredPhotos)
   const [photoCategories, setPhotoCategories] = useState(getPhotoCategories)
   const [videosList, setVideosList] = useState(getStoredVideos)
   const [videoCategories, setVideoCategories] = useState(getVideoCategories)
-  const [businessSettings, setBusinessSettings] = useState(BUSINESS)
+  const [businessSettings, setBusinessSettings] = useState(getBusinessSettings)
+
+  useEffect(() => {
+    return () => {
+      if (notifyTimerRef.current) window.clearTimeout(notifyTimerRef.current)
+      if (errorTimerRef.current) window.clearTimeout(errorTimerRef.current)
+    }
+  }, [])
 
   // Modals / Form inputs
   const [newPhoto, setNewPhoto] = useState({ category: '', url: '', alt: '' })
@@ -52,38 +64,70 @@ export default function AdminDashboard() {
   const [newCategory, setNewCategory] = useState({ name: '', isReel: true, coverUrl: '' })
 
   const showNotification = (msg) => {
+    setErrorMsg('')
     setNotification(msg)
-    setTimeout(() => setNotification(''), 4000)
+    if (notifyTimerRef.current) window.clearTimeout(notifyTimerRef.current)
+    notifyTimerRef.current = window.setTimeout(() => setNotification(''), 4000)
+  }
+
+  const showError = (msg) => {
+    setNotification('')
+    setErrorMsg(msg)
+    if (errorTimerRef.current) window.clearTimeout(errorTimerRef.current)
+    errorTimerRef.current = window.setTimeout(() => setErrorMsg(''), 5000)
   }
 
   const handleLogout = async () => {
-    await supabase.auth.signOut()
-    navigate('/admin')
+    if (loggingOut) return
+    setLoggingOut(true)
+    try {
+      const { error } = await supabase.auth.signOut()
+      if (error) throw error
+      navigate('/admin')
+    } catch (err) {
+      showError(err?.message || 'Failed to sign out. Please try again.')
+    } finally {
+      setLoggingOut(false)
+    }
   }
 
   // 1. Photo & Photo Category actions
   const updatePhotosList = (next) => {
+    const res = saveStoredPhotos(next)
+    if (res && !res.ok) {
+      showError(res.error)
+      return false
+    }
     setPhotosList(next)
-    saveStoredPhotos(next)
+    return true
   }
 
   const updatePhotoCategories = (next) => {
+    const res = savePhotoCategories(next)
+    if (res && !res.ok) {
+      showError(res.error)
+      return false
+    }
     setPhotoCategories(next)
-    savePhotoCategories(next)
+    return true
   }
 
   const handleAddPhotoCategory = (e) => {
     e.preventDefault()
     const trimmed = newPhotoCategory.name.trim()
-    if (!trimmed) return
+    if (!trimmed) {
+      showError('Please enter a photo category name.')
+      return
+    }
     const item = {
       id: `pcat-${Date.now()}`,
       name: trimmed,
       coverUrl: newPhotoCategory.coverUrl.trim(),
     }
-    updatePhotoCategories([...photoCategories, item])
-    setNewPhotoCategory({ name: '', coverUrl: '' })
-    showNotification('Photo category added to bookshelf!')
+    if (updatePhotoCategories([...photoCategories, item])) {
+      setNewPhotoCategory({ name: '', coverUrl: '' })
+      showNotification('Photo category added to bookshelf!')
+    }
   }
 
   const handleRenamePhotoCategory = (id, nextName) => {
@@ -104,50 +148,70 @@ export default function AdminDashboard() {
     const next = [...photoCategories]
     const [moved] = next.splice(idx, 1)
     next.splice(targetIdx, 0, moved)
-    updatePhotoCategories(next)
-    showNotification('Photo category order updated!')
+    if (updatePhotoCategories(next)) {
+      showNotification('Photo category order updated!')
+    }
   }
 
   const handleDeletePhotoCategory = (id) => {
     if (window.confirm('Remove this category from the Photo Collections bookshelf?')) {
-      updatePhotoCategories(photoCategories.filter((c) => c.id !== id))
-      showNotification('Photo category removed.')
+      if (updatePhotoCategories(photoCategories.filter((c) => c.id !== id))) {
+        showNotification('Photo category removed.')
+      }
     }
   }
 
   const handleAddPhoto = (e) => {
     e.preventDefault()
-    if (!newPhoto.url) return
+    if (!newPhoto.url.trim()) {
+      showError('Please enter a valid photo URL.')
+      return
+    }
     const fallbackCat = photoCategories[0]?.name || 'Wedding'
     const selectedCat = newPhoto.category || fallbackCat
-    const item = { id: Date.now(), ...newPhoto, category: selectedCat }
-    updatePhotosList([item, ...photosList])
-    setNewPhoto({ category: selectedCat, url: '', alt: '' })
-    showNotification('Photo published successfully!')
+    const item = { id: Date.now(), ...newPhoto, url: newPhoto.url.trim(), category: selectedCat }
+    if (updatePhotosList([item, ...photosList])) {
+      setNewPhoto({ category: selectedCat, url: '', alt: '' })
+      showNotification('Photo published successfully!')
+    }
   }
 
   const handleDeletePhoto = (id) => {
     if (window.confirm('Are you sure you want to delete this photo?')) {
-      updatePhotosList(photosList.filter(p => p.id !== id))
-      showNotification('Photo deleted.')
+      if (updatePhotosList(photosList.filter(p => p.id !== id))) {
+        showNotification('Photo deleted.')
+      }
     }
   }
 
   // 2. Video & Video Category actions
   const updateVideosList = (next) => {
+    const res = saveStoredVideos(next)
+    if (res && !res.ok) {
+      showError(res.error)
+      return false
+    }
     setVideosList(next)
-    saveStoredVideos(next)
+    return true
   }
 
   const updateVideoCategories = (next) => {
+    const res = saveVideoCategories(next)
+    if (res && !res.ok) {
+      showError(res.error)
+      return false
+    }
     setVideoCategories(next)
-    saveVideoCategories(next)
+    return true
   }
 
   const handleAddVideoCategory = (e) => {
     e.preventDefault()
     const trimmed = newCategory.name.trim()
-    if (!trimmed) return
+    if (!trimmed) {
+      showError('Please enter a video category name.')
+      return
+    }
     const item = {
       id: `cat-${Date.now()}`,
       name: trimmed,
@@ -155,9 +219,10 @@ export default function AdminDashboard() {
       isReel: newCategory.isReel,
       coverUrl: newCategory.coverUrl.trim(),
     }
-    updateVideoCategories([...videoCategories, item])
-    setNewCategory({ name: '', isReel: true, coverUrl: '' })
-    showNotification('Video category added to shelf!')
+    if (updateVideoCategories([...videoCategories, item])) {
+      setNewCategory({ name: '', isReel: true, coverUrl: '' })
+      showNotification('Video category added to shelf!')
+    }
   }
 
   const handleRenameVideoCategory = (id, nextName) => {
@@ -184,20 +249,29 @@ export default function AdminDashboard() {
     const next = [...videoCategories]
     const [moved] = next.splice(idx, 1)
     next.splice(targetIdx, 0, moved)
-    updateVideoCategories(next)
-    showNotification('Category order updated!')
+    if (updateVideoCategories(next)) {
+      showNotification('Category order updated!')
+    }
   }
 
   const handleDeleteVideoCategory = (id) => {
     if (window.confirm('Remove this category from the Video Collections bookshelf?')) {
-      updateVideoCategories(videoCategories.filter((c) => c.id !== id))
-      showNotification('Video category removed.')
+      if (updateVideoCategories(videoCategories.filter((c) => c.id !== id))) {
+        showNotification('Video category removed.')
+      }
     }
   }
 
   const handleAddVideo = (e) => {
     e.preventDefault()
-    if (!newVideo.youtubeId && !newVideo.videoUrl && !newVideo.thumb) return
+    if (!newVideo.title.trim()) {
+      showError('Please provide a video title.')
+      return
+    }
+    if (!newVideo.youtubeId.trim() && !newVideo.videoUrl.trim() && !newVideo.thumb.trim()) {
+      showError('Please provide at least a YouTube ID/URL, MP4 URL, or thumbnail URL.')
+      return
+    }
     const fallbackCat = videoCategories[0]?.name || 'Wedding Reel'
     const selectedCatName = typeof newVideo.category === 'string' && newVideo.category
       ? newVideo.category
@@ -206,31 +280,53 @@ export default function AdminDashboard() {
     const item = {
       id: Date.now(),
       category: selectedCatName,
-      title: newVideo.title,
-      thumb: newVideo.thumb,
-      youtubeId: newVideo.youtubeId,
-      videoUrl: newVideo.videoUrl,
-      duration: newVideo.duration,
+      title: newVideo.title.trim(),
+      thumb: newVideo.thumb.trim(),
+      youtubeId: newVideo.youtubeId.trim(),
+      videoUrl: newVideo.videoUrl.trim(),
+      duration: newVideo.duration.trim(),
       isReel: catObj ? catObj.isReel : newVideo.isReel,
     }
-    updateVideosList([item, ...videosList])
-    setNewVideo({
-      category: selectedCatName,
-      title: '',
-      thumb: '',
-      youtubeId: '',
-      videoUrl: '',
-      duration: '',
-      isReel: catObj ? catObj.isReel : true,
-    })
-    showNotification('Video/Reel added successfully!')
+    if (updateVideosList([item, ...videosList])) {
+      setNewVideo({
+        category: selectedCatName,
+        title: '',
+        thumb: '',
+        youtubeId: '',
+        videoUrl: '',
+        duration: '',
+        isReel: catObj ? catObj.isReel : true,
+      })
+      showNotification('Video/Reel added successfully!')
+    }
   }
 
   const handleDeleteVideo = (id) => {
     if (window.confirm('Are you sure you want to remove this video?')) {
-      updateVideosList(videosList.filter(v => v.id !== id))
-      showNotification('Video removed.')
+      if (updateVideosList(videosList.filter(v => v.id !== id))) {
+        showNotification('Video removed.')
+      }
     }
+  }
+
+  const handleSaveSettings = () => {
+    const email = String(businessSettings.email || '').trim()
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      showError('Please enter a valid email address.')
+      return
+    }
+    const cleanSettings = {
+      ...businessSettings,
+      whatsapp: sanitizeWhatsAppNumber(businessSettings.whatsapp),
+      email,
+    }
+    const res = saveBusinessSettings(cleanSettings)
+    if (!res.ok) {
+      showError(res.error)
+      return
+    }
+    setBusinessSettings(cleanSettings)
+    showNotification('Business settings saved!')
   }
 
   return (
@@ -256,8 +352,9 @@ export default function AdminDashboard() {
               return (
                 <button
                   key={tab.id}
+                  type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all text-left ${activeTab === tab.id
+                  className={`w-full min-h-[44px] flex items-center gap-3 px-4 py-3 rounded-xl transition-all text-left cursor-pointer ${activeTab === tab.id
                     ? 'bg-gradient-to-r from-[#D4AF37] to-[#F0D060] text-black font-semibold shadow-md shadow-[#D4AF37]/20'
                     : 'text-white/70 hover:bg-white/5 hover:text-white'
                     }`}
@@ -274,18 +371,20 @@ export default function AdminDashboard() {
           <a
             href="/"
             target="_blank"
-            rel="noreferrer"
-            className="flex items-center justify-between text-xs text-white/60 hover:text-[#D4AF37] p-2 rounded-lg transition-colors"
+            rel="noopener noreferrer"
+            className="min-h-[44px] flex items-center justify-between text-xs text-white/60 hover:text-[#D4AF37] p-2 rounded-lg transition-colors"
           >
             <span>Preview Live Site</span>
             <ArrowUpRight size={14} />
           </a>
           <button
+            type="button"
+            disabled={loggingOut}
             onClick={handleLogout}
-            className="w-full flex items-center gap-2 px-4 py-2.5 rounded-xl bg-red-950/30 text-red-400 hover:bg-red-900/40 text-sm transition-colors"
+            className="w-full min-h-[44px] flex items-center gap-2 px-4 py-2.5 rounded-xl bg-red-950/30 text-red-400 hover:bg-red-900/40 text-sm transition-colors disabled:opacity-50 cursor-pointer"
           >
             <LogOut size={16} />
-            <span>Sign Out</span>
+            <span>{loggingOut ? 'Signing Out...' : 'Sign Out'}</span>
           </button>
         </div>
       </aside>
@@ -294,9 +393,15 @@ export default function AdminDashboard() {
       <main className="flex-1 p-6 sm:p-10 overflow-y-auto">
         {/* Toast Notification */}
         {notification && (
-          <div className="fixed top-6 right-6 z-50 bg-[#D4AF37] text-black font-semibold px-5 py-3 rounded-xl shadow-2xl flex items-center gap-2 animate-bounce">
+          <div role="status" className="fixed top-6 right-6 z-[190] pointer-events-none bg-[#D4AF37] text-black font-semibold px-5 py-3 rounded-xl shadow-2xl flex items-center gap-2 animate-bounce">
             <Check size={18} />
             <span>{notification}</span>
+          </div>
+        )}
+        {errorMsg && (
+          <div role="alert" className="mb-6 p-4 rounded-xl bg-red-950/60 border border-red-500/40 text-red-200 text-sm flex items-center gap-2.5">
+            <AlertCircle size={18} className="text-red-400 shrink-0" />
+            <span>{errorMsg}</span>
           </div>
         )}
 
@@ -408,7 +513,7 @@ export default function AdminDashboard() {
                           type="button"
                           onClick={() => handleMovePhotoCategory(idx, -1)}
                           disabled={idx === 0}
-                          className="p-2 rounded-lg bg-[#141414] border border-white/10 text-white/70 hover:text-[#D4AF37] disabled:opacity-30 cursor-pointer"
+                          className="min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] flex items-center justify-center p-2 rounded-lg bg-[#141414] border border-white/10 text-white/70 hover:text-[#D4AF37] disabled:opacity-30 cursor-pointer"
                           aria-label={`Move ${cat.name} up`}
                         >
                           <ArrowUp size={15} />
@@ -417,7 +522,7 @@ export default function AdminDashboard() {
                           type="button"
                           onClick={() => handleMovePhotoCategory(idx, 1)}
                           disabled={idx === photoCategories.length - 1}
-                          className="p-2 rounded-lg bg-[#141414] border border-white/10 text-white/70 hover:text-[#D4AF37] disabled:opacity-30 cursor-pointer"
+                          className="min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] flex items-center justify-center p-2 rounded-lg bg-[#141414] border border-white/10 text-white/70 hover:text-[#D4AF37] disabled:opacity-30 cursor-pointer"
                           aria-label={`Move ${cat.name} down`}
                         >
                           <ArrowDown size={15} />
@@ -425,7 +530,7 @@ export default function AdminDashboard() {
                         <button
                           type="button"
                           onClick={() => handleDeletePhotoCategory(cat.id)}
-                          className="p-2 rounded-lg bg-red-950/40 text-red-400 hover:bg-red-900/60 cursor-pointer"
+                          className="min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] flex items-center justify-center p-2 rounded-lg bg-red-950/40 text-red-400 hover:bg-red-900/60 cursor-pointer"
                           aria-label={`Delete ${cat.name}`}
                         >
                           <Trash2 size={15} />
@@ -482,8 +587,10 @@ export default function AdminDashboard() {
                   <div className="p-3 bg-black/80 flex items-center justify-between text-xs">
                     <span className="text-[#D4AF37] font-semibold">{photo.category}</span>
                     <button
+                      type="button"
                       onClick={() => handleDeletePhoto(photo.id)}
-                      className="p-1.5 rounded-lg bg-red-950/60 text-red-400 hover:bg-red-800 hover:text-white transition-colors"
+                      aria-label={`Delete photo ${photo.alt || photo.id}`}
+                      className="min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] flex items-center justify-center p-1.5 rounded-lg bg-red-950/60 text-red-400 hover:bg-red-800 hover:text-white transition-colors cursor-pointer"
                       title="Delete Photo"
                     >
                       <Trash2 size={14} />
@@ -609,7 +716,7 @@ export default function AdminDashboard() {
                         <button
                           type="button"
                           onClick={() => handleToggleCategoryFormat(cat.id)}
-                          className="px-2.5 py-1.5 rounded-lg bg-[#141414] border border-white/15 text-[11px] text-[#F5E6BE] hover:border-[#D4AF37] cursor-pointer"
+                          className="min-h-[44px] sm:min-h-0 px-2.5 py-1.5 rounded-lg bg-[#141414] border border-white/15 text-[11px] text-[#F5E6BE] hover:border-[#D4AF37] cursor-pointer"
                           title="Toggle 9:16 Reel / 16:9 Demo"
                         >
                           {cat.isReel ? '9:16 Reel' : '16:9 Demo'}
@@ -618,7 +725,7 @@ export default function AdminDashboard() {
                           type="button"
                           onClick={() => handleMoveVideoCategory(idx, -1)}
                           disabled={idx === 0}
-                          className="p-2 rounded-lg bg-[#141414] border border-white/10 text-white/70 hover:text-[#D4AF37] disabled:opacity-30 cursor-pointer"
+                          className="min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] flex items-center justify-center p-2 rounded-lg bg-[#141414] border border-white/10 text-white/70 hover:text-[#D4AF37] disabled:opacity-30 cursor-pointer"
                           aria-label={`Move ${cat.name} up`}
                         >
                           <ArrowUp size={15} />
@@ -627,7 +734,7 @@ export default function AdminDashboard() {
                           type="button"
                           onClick={() => handleMoveVideoCategory(idx, 1)}
                           disabled={idx === videoCategories.length - 1}
-                          className="p-2 rounded-lg bg-[#141414] border border-white/10 text-white/70 hover:text-[#D4AF37] disabled:opacity-30 cursor-pointer"
+                          className="min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] flex items-center justify-center p-2 rounded-lg bg-[#141414] border border-white/10 text-white/70 hover:text-[#D4AF37] disabled:opacity-30 cursor-pointer"
                           aria-label={`Move ${cat.name} down`}
                         >
                           <ArrowDown size={15} />
@@ -635,7 +742,7 @@ export default function AdminDashboard() {
                         <button
                           type="button"
                           onClick={() => handleDeleteVideoCategory(cat.id)}
-                          className="p-2 rounded-lg bg-red-950/40 text-red-400 hover:bg-red-900/60 cursor-pointer"
+                          className="min-w-[44px] min-h-[44px] sm:min-w-[34px] sm:min-h-[34px] flex items-center justify-center p-2 rounded-lg bg-red-950/40 text-red-400 hover:bg-red-900/60 cursor-pointer"
                           aria-label={`Delete ${cat.name}`}
                         >
                           <Trash2 size={15} />
@@ -726,8 +833,10 @@ export default function AdminDashboard() {
                   <div className="flex items-center justify-between">
                     <p className="text-sm font-semibold truncate pr-2">{vid.title}</p>
                     <button
+                      type="button"
                       onClick={() => handleDeleteVideo(vid.id)}
-                      className="text-red-400 hover:text-red-300 p-1"
+                      aria-label={`Delete video ${vid.title || vid.id}`}
+                      className="min-w-[44px] min-h-[44px] sm:min-w-[32px] sm:min-h-[32px] flex items-center justify-center text-red-400 hover:text-red-300 p-1 rounded-lg cursor-pointer"
                     >
                       <Trash2 size={16} />
                     </button>
@@ -800,7 +909,7 @@ export default function AdminDashboard() {
 
               <button
                 type="button"
-                onClick={() => showNotification('Business settings saved!')}
+                onClick={handleSaveSettings}
                 className="btn-gold text-xs py-3 px-6"
               >
                 <Save size={16} />

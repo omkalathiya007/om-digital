@@ -30,12 +30,13 @@ export function getVideoCategories() {
 }
 
 export function saveVideoCategories(categories) {
-  if (typeof window === 'undefined') return
+  if (typeof window === 'undefined') return { ok: false, error: 'Storage unavailable' }
   try {
     window.localStorage.setItem(CATEGORIES_KEY, JSON.stringify(categories))
     window.dispatchEvent(new CustomEvent(STORE_EVENT))
-  } catch {
-    // Ignore storage quota errors
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed to save video categories (storage full?)' }
   }
 }
 
@@ -52,17 +53,18 @@ export function getStoredVideos() {
 }
 
 export function saveStoredVideos(videos) {
-  if (typeof window === 'undefined') return
+  if (typeof window === 'undefined') return { ok: false, error: 'Storage unavailable' }
   try {
     window.localStorage.setItem(VIDEOS_KEY, JSON.stringify(videos))
     window.dispatchEvent(new CustomEvent(STORE_EVENT))
-  } catch {
-    // Ignore storage quota errors
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed to save videos (storage full?)' }
   }
 }
 
 export function subscribeVideoStore(callback) {
-  if (typeof window === 'undefined') return () => {}
+  if (typeof window === 'undefined') return () => { }
   const handler = () => callback()
   window.addEventListener(STORE_EVENT, handler)
   window.addEventListener('storage', handler)

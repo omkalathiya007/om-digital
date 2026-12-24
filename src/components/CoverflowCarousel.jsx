@@ -13,7 +13,7 @@ import {
   getCachedRect,
 } from '../lib/pointerManager'
 import { useStartup } from '../lib/StartupContext'
-import { getHasUserScrolled } from '../lib/scrollManager'
+import { getHasUserScrolled, scrollToPosition } from '../lib/scrollManager'
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -36,7 +36,11 @@ export default function CoverflowCarousel({
   const [viewportWidth, setViewportWidth] = useState(
     typeof window !== 'undefined' ? window.innerWidth : 1280
   )
-  const [reducedMotion, setReducedMotion] = useState(false)
+  const [reducedMotion, setReducedMotion] = useState(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false
+  )
 
   // Center card mouse tilt via DOM ref (zero React re-renders)
   const centerTiltRef = useRef(null)
@@ -57,7 +61,6 @@ export default function CoverflowCarousel({
 
   useEffect(() => {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
-    setReducedMotion(mq.matches)
     const onMqChange = (e) => setReducedMotion(e.matches)
     mq.addEventListener('change', onMqChange)
 
@@ -74,7 +77,6 @@ export default function CoverflowCarousel({
 
   // Scroll-driven pinning on tablet & desktop (disabled on mobile, reduced motion, or when controlled by parent scene)
   useEffect(() => {
-    setActiveFloat(0)
     if (!layoutReady || disableScrollPin || isMobile || reducedMotion || !sectionRef.current || !pinRef.current) {
       if (stRef.current) {
         stRef.current.kill()
@@ -113,16 +115,15 @@ export default function CoverflowCarousel({
     }
   }, [layoutReady, disableScrollPin, isMobile, reducedMotion, count])
 
-  // Navigate to a specific card (syncs with ScrollTrigger when pinned)
+  // Navigate to a specific card (syncs cleanly via unified scrollManager helper)
   const goToIndex = useCallback(
     (idx) => {
       const clamped = Math.max(0, Math.min(count - 1, idx))
+      setActiveFloat(clamped)
       if (!disableScrollPin && !isMobile && !reducedMotion && stRef.current) {
         const st = stRef.current
         const targetScroll = st.start + (st.end - st.start) * (clamped / (count - 1))
-        window.scrollTo({ top: targetScroll, behavior: 'smooth' })
-      } else {
-        setActiveFloat(clamped)
+        scrollToPosition(targetScroll, { immediate: true, lockMs: 120 })
       }
     },
     [count, disableScrollPin, isMobile, reducedMotion]
@@ -132,6 +133,9 @@ export default function CoverflowCarousel({
   useEffect(() => {
     const onKeyDown = (e) => {
       if (!sectionRef.current) return
+      const tag = e.target?.tagName?.toLowerCase()
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return
+      if (document.querySelector('.lightbox-overlay')) return
       const rect = sectionRef.current.getBoundingClientRect()
       const inView = rect.top < window.innerHeight * 0.6 && rect.bottom > window.innerHeight * 0.4
       if (!inView) return
@@ -222,15 +226,13 @@ export default function CoverflowCarousel({
             dividerRef={sceneRefs?.dividerRef}
           />
 
-          {/* ── 3D Coverflow Stage ── */}
+          {/* ── 3D Coverflow Stage (per-card perspective keeps hit-testing flat & accurate) ── */}
           <div
             ref={sceneRefs?.cardsStageRef}
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
             className="relative w-full h-[340px] sm:h-[400px] lg:h-[440px] flex items-center justify-center select-none"
             style={{
-              perspective: reducedMotion ? 'none' : '1400px',
-              transformStyle: 'preserve-3d',
               willChange: sceneRefs ? 'transform, opacity' : undefined,
             }}
           >
@@ -283,7 +285,6 @@ export default function CoverflowCarousel({
                   ? absOffset * 28
                   : Math.min(40, 28 + (absOffset - 1) * 12)
               const rotateY = reducedMotion ? 0 : (offset > 0 ? -absRotate : absRotate)
-              const translateZ = reducedMotion ? 0 : -absOffset * 140
               const translateX = offset * xStep
               // Strict stacking: center always on top, then first neighbors, then far cards
               const zIndex = Math.round(50 - absOffset * 15)
@@ -310,7 +311,9 @@ export default function CoverflowCarousel({
                     zIndex,
                     opacity,
                     pointerEvents: isHidden ? 'none' : 'auto',
-                    transform: `translate3d(${translateX}px, 0, ${translateZ}px) scale(${scale}) rotateY(${rotateY}deg)`,
+                    transform: reducedMotion
+                      ? `translateX(${translateX}px) scale(${scale})`
+                      : `translateX(${translateX}px) perspective(1400px) scale(${scale}) rotateY(${rotateY}deg)`,
                     transition:
                       'transform 0.6s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1)',
                     border: isCenter
@@ -385,14 +388,14 @@ export default function CoverflowCarousel({
           </div>
 
           {/* ── Counter, Arrows & Dots ── */}
-          <div ref={sceneRefs?.controlsRef} className="mt-6 flex flex-col items-center gap-3" style={{ willChange: sceneRefs ? 'transform, opacity' : undefined }}>
+          <div ref={sceneRefs?.controlsRef} className="relative z-20 mt-6 flex flex-col items-center gap-2" style={{ willChange: sceneRefs ? 'transform, opacity' : undefined }}>
             <div className="flex items-center gap-5">
               <button
                 type="button"
                 onClick={() => goToIndex(activeIndex - 1)}
                 disabled={activeIndex === 0}
                 aria-label="Previous masterpiece"
-                className="w-10 h-10 rounded-full bg-[#161616] border border-[#F5E09D]/30 text-[#F5E09D] flex items-center justify-center hover:bg-[#F5E09D] hover:text-[#0A0A0A] disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                className="w-11 h-11 rounded-full bg-[#161616] border border-[#F5E09D]/30 text-[#F5E09D] flex items-center justify-center hover:bg-[#F5E09D] hover:text-[#0A0A0A] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
               >
                 <ChevronLeft size={20} />
               </button>
@@ -406,34 +409,38 @@ export default function CoverflowCarousel({
                 onClick={() => goToIndex(activeIndex + 1)}
                 disabled={activeIndex === count - 1}
                 aria-label="Next masterpiece"
-                className="w-10 h-10 rounded-full bg-[#161616] border border-[#F5E09D]/30 text-[#F5E09D] flex items-center justify-center hover:bg-[#F5E09D] hover:text-[#0A0A0A] disabled:opacity-30 disabled:pointer-events-none transition-colors"
+                className="w-11 h-11 rounded-full bg-[#161616] border border-[#F5E09D]/30 text-[#F5E09D] flex items-center justify-center hover:bg-[#F5E09D] hover:text-[#0A0A0A] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
               >
                 <ChevronRight size={20} />
               </button>
             </div>
 
-            {/* Dots */}
-            <div className="flex items-center gap-2">
+            {/* Dots (sleek visual bar inside >=44px tap area) */}
+            <div className="flex items-center gap-0.5">
               {photos.map((photo, idx) => (
                 <button
                   key={photo.id}
                   type="button"
                   onClick={() => goToIndex(idx)}
                   aria-label={`Show ${photo.alt}`}
-                  className={`h-2 rounded-full transition-all duration-300 ${activeIndex === idx
-                    ? 'w-7 bg-[#F5E09D]'
-                    : 'w-2 bg-[#A8A29A]/40 hover:bg-[#F5E09D]/60'
-                    }`}
-                />
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full cursor-pointer group"
+                >
+                  <span
+                    className={`h-2 rounded-full transition-all duration-300 ${activeIndex === idx
+                      ? 'w-7 bg-[#F5E09D]'
+                      : 'w-2 bg-[#A8A29A]/40 group-hover:bg-[#F5E09D]/60'
+                      }`}
+                  />
+                </button>
               ))}
             </div>
           </div>
 
           {/* ── Gallery CTA ── */}
-          <div ref={sceneRefs?.ctaRef} className="text-center mt-6" style={{ willChange: sceneRefs ? 'transform, opacity' : undefined }}>
+          <div ref={sceneRefs?.ctaRef} className="relative z-20 text-center mt-2" style={{ willChange: sceneRefs ? 'transform, opacity' : undefined }}>
             <Link
               to="/gallery"
-              className="inline-flex items-center gap-2 text-base text-[#F5E09D] font-medium hover:underline"
+              className="inline-flex items-center gap-2 min-h-[44px] px-3 text-base text-[#F5E09D] font-medium hover:underline"
             >
               <span>View all 50+ works in full gallery</span>
               <ArrowRight size={24} />

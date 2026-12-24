@@ -59,7 +59,6 @@
   }
 
   html {
-    scroll-behavior: smooth;
     overflow-x: clip;
   }
 
@@ -89,6 +88,31 @@
     font-family: 'Playfair Display', serif;
     line-height: 1.15;
     color: var(--text);
+  }
+
+  a,
+  button,
+  [role="button"],
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  input[type="date"],
+  select {
+    color-scheme: dark;
+  }
+
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [role="button"]:focus-visible,
+  [tabindex="0"]:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 2px;
   }
 }
 
@@ -234,12 +258,12 @@
   height: 100%;
 }
 
-/* ---------- Lightbox overlay ---------- */
+/* ---------- Lightbox overlay (modals band: 100-200) ---------- */
 .lightbox-overlay {
   position: fixed;
   inset: 0;
   background: rgba(10, 10, 10, 0.94);
-  z-index: 1000;
+  z-index: 150;
   display: flex;
   align-items: center;
   justify-content: center;
