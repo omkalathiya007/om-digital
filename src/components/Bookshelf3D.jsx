@@ -128,7 +128,6 @@ export default function Bookshelf3D({
   const coverElsRef = useRef([])
   const spineElsRef = useRef([])
   const overlayElsRef = useRef([])
-  const ctaBtnElsRef = useRef([])
   const settersRef = useRef([])
   const trackSetterRef = useRef(null)
   const stRef = useRef(null)
@@ -139,10 +138,15 @@ export default function Bookshelf3D({
   const isNavigatingToAlbumRef = useRef(false)
   const lastActionTsRef = useRef(0)
   const hasPlayedEntryRef = useRef(false)
+  const isPointerOverCtaRef = useRef(false)
+  const pointerDownRef = useRef(null)
+  const settleTimerRef = useRef(null)
+  const lastSettledRef = useRef(true)
 
   const { layoutReady, entryRevealReady } = useStartup()
 
   const [internalIndex, setInternalIndex] = useState(0)
+  const [isCtaActive, setIsCtaActive] = useState(true)
   const [viewportMode, setViewportMode] = useState(getViewportMode)
   const [isOnScreen, setIsOnScreen] = useState(false)
   const [reducedMotion, setReducedMotion] = useState(() =>
@@ -211,20 +215,38 @@ export default function Bookshelf3D({
           if (s.overlayOpacity) s.overlayOpacity(pose.overlayOpacity)
         }
 
-        // Toggle pointer-events & visibility so only the active open book (|rotateY| <= 44deg) receives button clicks
-        const isClickableOpen = pose.openness >= 0.65 && Math.round(activeFloat) === i
+        // Toggle pointer-events so only the open book (abs(d) < 0.5) has active cover;
+        // neighbor books only accept clicks on their visible spine face.
+        const absD = Math.abs(d)
+        const isCenterBook = absD < 0.5
         const coverEl = coverElsRef.current[i]
         if (coverEl) {
-          coverEl.style.pointerEvents = isClickableOpen ? 'auto' : 'none'
+          coverEl.style.pointerEvents = isCenterBook ? 'auto' : 'none'
         }
         const spineEl = spineElsRef.current[i]
         if (spineEl) {
-          spineEl.style.pointerEvents = isClickableOpen ? 'none' : 'auto'
+          spineEl.style.pointerEvents = isCenterBook ? 'none' : 'auto'
         }
-        const ctaBtnEl = ctaBtnElsRef.current[i]
-        if (ctaBtnEl) {
-          ctaBtnEl.style.pointerEvents = isClickableOpen ? 'auto' : 'none'
-          ctaBtnEl.style.visibility = isClickableOpen ? 'visible' : 'hidden'
+      }
+
+      // Settle detection: |d| < 0.02 activates the flat CTA button within 80ms
+      const nearestD = Math.abs(activeFloat - Math.round(activeFloat))
+      if (nearestD < 0.02) {
+        if (!lastSettledRef.current && !settleTimerRef.current) {
+          settleTimerRef.current = window.setTimeout(() => {
+            settleTimerRef.current = null
+            lastSettledRef.current = true
+            setIsCtaActive(true)
+          }, 80)
+        }
+      } else {
+        if (settleTimerRef.current) {
+          window.clearTimeout(settleTimerRef.current)
+          settleTimerRef.current = null
+        }
+        if (lastSettledRef.current && !isPointerOverCtaRef.current) {
+          lastSettledRef.current = false
+          setIsCtaActive(false)
         }
       }
 
@@ -359,7 +381,12 @@ export default function Bookshelf3D({
         invalidateOnRefresh: true,
         snap: {
           snapTo: (value) => {
-            if (getIsNavigating() || isNavigatingToAlbumRef.current || !getHasUserScrolled()) {
+            if (
+              getIsNavigating() ||
+              isNavigatingToAlbumRef.current ||
+              isPointerOverCtaRef.current ||
+              !getHasUserScrolled()
+            ) {
               return value
             }
             if (value > bookPhase) return value
@@ -371,7 +398,9 @@ export default function Bookshelf3D({
           ease: 'power2.out',
         },
         onUpdate: (self) => {
-          if (getIsNavigating() || isNavigatingToAlbumRef.current) return
+          if (getIsNavigating() || isNavigatingToAlbumRef.current || isPointerOverCtaRef.current) {
+            return
+          }
           const p = Math.min(Math.max(self.progress, 0), 1)
           // Book turning phase: 0 .. bookPhase
           if (!isProgrammaticScrollRef.current) {
@@ -446,21 +475,19 @@ export default function Bookshelf3D({
     [count, isMobile, setActive, animateFloatTo]
   )
 
-  // Trigger open action safely from DOM data attributes (prevents stale closures & double-tap)
-  const triggerOpenFromElement = useCallback(
-    (el) => {
+  // Trigger open action safely from explicit categoryId & index (never stale closures)
+  const triggerOpenFromData = useCallback(
+    (categoryId, idx) => {
       if (getIsNavigating() || isNavigatingToAlbumRef.current) return
       const now = Date.now()
-      if (now - lastActionTsRef.current < 350) return
+      if (now - lastActionTsRef.current < 250) return
       lastActionTsRef.current = now
 
-      const categoryId = el?.dataset?.categoryId
-      const idxAttr = el?.dataset?.bookIndex
-      const idx = idxAttr !== undefined ? Number(idxAttr) : activeIndex
-      const item = items.find((it) => String(it.id) === String(categoryId)) || items[idx]
+      const resolvedIdx = typeof idx === 'number' && !Number.isNaN(idx) ? idx : activeIndex
+      const item = items.find((it) => String(it.id) === String(categoryId)) || items[resolvedIdx]
       if (!item || !onOpenAction) return
 
-      onOpenAction(item, idx, categoryId || item.id, stRef.current)
+      onOpenAction(item, resolvedIdx, categoryId || item.id, stRef.current)
     },
     [items, activeIndex, onOpenAction]
   )
@@ -527,10 +554,15 @@ export default function Bookshelf3D({
   }
 
   const handleTouchStart = (e) => {
+    if (e.target?.closest?.('button, [data-flat-cta="true"]')) return
     touchStartXRef.current = e.touches[0].clientX
   }
 
   const handleTouchEnd = (e) => {
+    if (e.target?.closest?.('button, [data-flat-cta="true"]')) {
+      touchStartXRef.current = null
+      return
+    }
     if (touchStartXRef.current === null) return
     const delta = e.changedTouches[0].clientX - touchStartXRef.current
     touchStartXRef.current = null
@@ -757,17 +789,19 @@ export default function Bookshelf3D({
                   if (onBookHover) onBookHover(item, idx)
                 }}
                 onClick={(e) => {
+                  e.stopPropagation()
                   if (isOpen) {
-                    triggerOpenFromElement(e.currentTarget)
-                  } else {
-                    handleSelectBook(idx)
+                    // Open book clicks never trigger select-book or re-snap
+                    return
                   }
+                  handleSelectBook(idx)
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault()
+                    e.stopPropagation()
                     if (isOpen) {
-                      triggerOpenFromElement(e.currentTarget)
+                      triggerOpenFromData(item.id, idx)
                     } else {
                       handleSelectBook(idx)
                     }
@@ -858,6 +892,12 @@ export default function Bookshelf3D({
                     <div
                       ref={(el) => {
                         spineElsRef.current[idx] = el
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        if (!isOpen) {
+                          handleSelectBook(idx)
+                        }
                       }}
                       style={{ backgroundColor: palette.bg, backfaceVisibility: 'hidden' }}
                       className="absolute inset-0 flex flex-col items-center justify-between py-5 px-1 z-10"
@@ -962,48 +1002,11 @@ export default function Bookshelf3D({
                           ))}
                       </div>
 
-                      {/* Center Circular Gold Play Icon (Video Department only) */}
-                      {showPlayIcon && (
-                        <div className="relative z-40 flex items-center justify-center my-auto pointer-events-none">
-                          <button
-                            type="button"
-                            disabled={!isOpen}
-                            tabIndex={isOpen ? 0 : -1}
-                            aria-hidden={!isOpen}
-                            data-category-id={item.id}
-                            data-book-index={idx}
-                            onMouseEnter={() => {
-                              if (onBookHover) onBookHover(item, idx)
-                            }}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              if (!isOpen) return
-                              triggerOpenFromElement(e.currentTarget)
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault()
-                                e.stopPropagation()
-                                if (isOpen) triggerOpenFromElement(e.currentTarget)
-                              }
-                            }}
-                            aria-label={`Play ${item.label}`}
-                            style={{
-                              background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
-                              color: '#101010',
-                              boxShadow: '0 0 30px rgba(212, 175, 55, 0.45)',
-                              pointerEvents: isOpen ? 'auto' : 'none',
-                            }}
-                            className={`${isMobile ? 'w-14 h-14' : 'w-16 h-16'
-                              } rounded-full flex items-center justify-center group-hover:scale-110 transition-transform duration-300 cursor-pointer disabled:opacity-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4AF37]`}
-                          >
-                            <Play size={isMobile ? 22 : 26} className="fill-current ml-1" />
-                          </button>
-                        </div>
-                      )}
+                      {/* Center spacer for flat Play Icon (Video Department only) */}
+                      {showPlayIcon && <div className="my-auto h-16 pointer-events-none" aria-hidden="true" />}
 
-                      {/* Bottom Info & CTA */}
-                      <div className="relative z-40 p-4 sm:p-5 flex flex-col gap-1.5 mt-auto">
+                      {/* Bottom Info & CTA spacer (interactive button sits in flat non-rotated overlay) */}
+                      <div className="relative z-40 p-4 sm:p-5 flex flex-col gap-1.5 mt-auto pointer-events-none">
                         <span
                           style={{
                             borderColor: '#D4AF37',
@@ -1024,43 +1027,7 @@ export default function Bookshelf3D({
                         <p style={{ color: '#FFFFF0', opacity: 0.8 }} className="font-['Poppins'] text-xs sm:text-sm mb-1.5 pointer-events-none">
                           {item.countText}
                         </p>
-                        <button
-                          ref={(el) => {
-                            ctaBtnElsRef.current[idx] = el
-                          }}
-                          type="button"
-                          disabled={!isOpen}
-                          tabIndex={isOpen ? 0 : -1}
-                          aria-hidden={!isOpen}
-                          data-category-id={item.id}
-                          data-book-index={idx}
-                          onMouseEnter={() => {
-                            if (onBookHover) onBookHover(item, idx)
-                          }}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            if (!isOpen) return
-                            triggerOpenFromElement(e.currentTarget)
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault()
-                              e.stopPropagation()
-                              if (isOpen) triggerOpenFromElement(e.currentTarget)
-                            }
-                          }}
-                          style={{
-                            background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
-                            color: '#101010',
-                            boxShadow: '0 10px 24px rgba(0, 0, 0, 0.45)',
-                            pointerEvents: isOpen ? 'auto' : 'none',
-                            visibility: isOpen ? 'visible' : 'hidden',
-                          }}
-                          className="relative z-40 w-full min-h-[44px] py-2.5 px-4 rounded-xl font-['Poppins'] font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 hover:brightness-110 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4AF37]"
-                        >
-                          {showPlayIcon && <Play size={14} className="fill-current" />}
-                          <span>{item.ctaLabel || ctaLabel}</span>
-                        </button>
+                        <div className="w-full min-h-[48px] pointer-events-none" aria-hidden="true" />
                       </div>
                     </div>
                   </div>
@@ -1069,6 +1036,161 @@ export default function Bookshelf3D({
             )
           })}
         </div>
+
+        {/* ── Flat, Non-Rotated Interactive Overlay over the Centered Open Book ── */}
+        {items[activeIndex] && (
+          <div
+            key="shelf-open-cta-overlay"
+            style={{
+              width: `${dims.openW}px`,
+              height: `${dims.height}px`,
+              left: '50%',
+              top: `${(dims.height + 24) / 2}px`,
+              transform: 'translate(-50%, -50%)',
+              pointerEvents: 'none',
+              zIndex: 60,
+            }}
+            className="absolute flex flex-col justify-between p-4 sm:p-5"
+          >
+            <div className="h-6 pointer-events-none" aria-hidden="true" />
+
+            {showPlayIcon && (
+              <div className="flex items-center justify-center my-auto pointer-events-none">
+                <button
+                  key="shelf-open-play"
+                  type="button"
+                  data-flat-cta="true"
+                  data-category-id={items[activeIndex].id}
+                  data-book-index={activeIndex}
+                  aria-label={`Play ${items[activeIndex].label}`}
+                  onPointerEnter={() => {
+                    isPointerOverCtaRef.current = true
+                    if (onBookHover) onBookHover(items[activeIndex], activeIndex)
+                    if (Math.abs(activeFloatRef.current - activeIndex) < 0.2) {
+                      applyFloatPose(activeIndex)
+                      lastSettledRef.current = true
+                      setIsCtaActive(true)
+                    }
+                  }}
+                  onPointerLeave={() => {
+                    isPointerOverCtaRef.current = false
+                  }}
+                  onPointerDown={(e) => {
+                    e.stopPropagation()
+                    pointerDownRef.current = {
+                      x: e.clientX,
+                      y: e.clientY,
+                      categoryId: e.currentTarget.dataset.categoryId,
+                      idx: Number(e.currentTarget.dataset.bookIndex),
+                    }
+                  }}
+                  onPointerUp={(e) => {
+                    e.stopPropagation()
+                    const down = pointerDownRef.current
+                    pointerDownRef.current = null
+                    if (!down) return
+                    const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y)
+                    const rect = e.currentTarget.getBoundingClientRect()
+                    const inside =
+                      e.clientX >= rect.left &&
+                      e.clientX <= rect.right &&
+                      e.clientY >= rect.top &&
+                      e.clientY <= rect.bottom
+                    if (dist <= 16 || inside) {
+                      triggerOpenFromData(down.categoryId, down.idx)
+                    }
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      triggerOpenFromData(items[activeIndex].id, activeIndex)
+                    }
+                  }}
+                  style={{
+                    background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
+                    color: '#101010',
+                    boxShadow: '0 0 30px rgba(212, 175, 55, 0.45)',
+                    pointerEvents: isCtaActive ? 'auto' : 'none',
+                    opacity: isCtaActive ? 1 : 0.75,
+                  }}
+                  className={`${
+                    isMobile ? 'w-14 h-14' : 'w-16 h-16'
+                  } rounded-full flex items-center justify-center hover:scale-105 active:scale-95 transition-transform duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4AF37]`}
+                >
+                  <Play size={isMobile ? 22 : 26} className="fill-current ml-1" />
+                </button>
+              </div>
+            )}
+
+            <div className="mt-auto pointer-events-none">
+              <button
+                key="shelf-open-cta"
+                type="button"
+                data-flat-cta="true"
+                data-category-id={items[activeIndex].id}
+                data-book-index={activeIndex}
+                onPointerEnter={() => {
+                  isPointerOverCtaRef.current = true
+                  if (onBookHover) onBookHover(items[activeIndex], activeIndex)
+                  if (Math.abs(activeFloatRef.current - activeIndex) < 0.2) {
+                    applyFloatPose(activeIndex)
+                    lastSettledRef.current = true
+                    setIsCtaActive(true)
+                  }
+                }}
+                onPointerLeave={() => {
+                  isPointerOverCtaRef.current = false
+                }}
+                onPointerDown={(e) => {
+                  e.stopPropagation()
+                  pointerDownRef.current = {
+                    x: e.clientX,
+                    y: e.clientY,
+                    categoryId: e.currentTarget.dataset.categoryId,
+                    idx: Number(e.currentTarget.dataset.bookIndex),
+                  }
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation()
+                  const down = pointerDownRef.current
+                  pointerDownRef.current = null
+                  if (!down) return
+                  const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y)
+                  const rect = e.currentTarget.getBoundingClientRect()
+                  const inside =
+                    e.clientX >= rect.left &&
+                    e.clientX <= rect.right &&
+                    e.clientY >= rect.top &&
+                    e.clientY <= rect.bottom
+                  if (dist <= 16 || inside) {
+                    triggerOpenFromData(down.categoryId, down.idx)
+                  }
+                }}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    triggerOpenFromData(items[activeIndex].id, activeIndex)
+                  }
+                }}
+                style={{
+                  background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
+                  color: '#101010',
+                  boxShadow: '0 10px 24px rgba(0, 0, 0, 0.45)',
+                  pointerEvents: isCtaActive ? 'auto' : 'none',
+                  opacity: isCtaActive ? 1 : 0.78,
+                }}
+                className="w-full min-h-[48px] py-3 px-4 rounded-xl font-['Poppins'] font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 hover:brightness-110 active:scale-[0.98] active:brightness-95 transition-all duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4AF37]"
+              >
+                {showPlayIcon && <Play size={14} className="fill-current" />}
+                <span>{items[activeIndex].ctaLabel || ctaLabel}</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* ── Thin Gold Floor Line Under the Shelf ── */}
         <div

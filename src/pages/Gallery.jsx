@@ -3,6 +3,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import gsap from 'gsap'
+import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import {
   Camera, Video, Play, X, Eye, Film, ArrowUp, ChevronLeft, ChevronRight, Clock, ZoomIn, ZoomOut
 } from 'lucide-react'
@@ -194,53 +195,97 @@ export default function Gallery() {
     }
   }, [])
 
-  const scrollToPhotoAlbum = useCallback(
-    (categoryId, shelfTrigger = null) => {
+  // Unified navigation for both Photo ("Open Album") and Video ("Watch Videos")
+  const openAlbum = useCallback(
+    (categoryId, tab = 'photo') => {
       if (getIsNavigating()) return
-      const resolvedId = categoryId || selectedPhotoCategoryRef.current
+      const isPhoto = tab === 'photo'
+      const resolvedId =
+        categoryId || (isPhoto ? selectedPhotoCategoryRef.current : selectedVideoCategoryRef.current)
       if (!resolvedId) {
         showGoldToast('Album not available')
         return
       }
 
       setIsNavigating(true)
-      selectedPhotoCategoryRef.current = resolvedId
-      setSelectedPhotoCategoryId(resolvedId)
-      setVisiblePhotoCount(BATCH_SIZE)
+      // Safety cap: never leave lock active longer than 300ms
+      const lockCapTimer = window.setTimeout(() => {
+        setIsNavigating(false)
+      }, 300)
+
+      if (isPhoto) {
+        selectedPhotoCategoryRef.current = resolvedId
+        setSelectedPhotoCategoryId(resolvedId)
+        setVisiblePhotoCount(BATCH_SIZE)
+      } else {
+        selectedVideoCategoryRef.current = resolvedId
+        setSelectedVideoCategoryId(resolvedId)
+        setVisibleVideoCount(BATCH_SIZE)
+      }
 
       killAllScrollMotion()
-      ignoreScrollInputFor(400)
+      ignoreScrollInputFor(300)
 
-      const target = shelfTrigger
-        ? Math.max(0, Math.round(shelfTrigger.end + 1 - 80))
-        : Math.max(
-          0,
-          Math.round((photoAlbumRef.current?.getBoundingClientRect().top || 0) + window.scrollY - 80)
-        )
-
-      if (window.__omLenis) {
-        window.__omLenis.scrollTo(target, { immediate: true, force: true })
-      }
-      window.scrollTo({ top: target, behavior: 'instant' })
-
-      if (photoAlbumRef.current) {
-        gsap.fromTo(
-          photoAlbumRef.current,
-          { opacity: 0.6, y: 12 },
-          { opacity: 1, y: 0, duration: 0.25, ease: 'power2.out', clearProps: 'transform,opacity' }
-        )
-      }
-
+      // Measure AFTER React renders the filtered list and ScrollTrigger refreshes once
       window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
-          if (window.__omLenis) {
-            window.__omLenis.start()
-          }
+        const listEl = isPhoto ? photoAlbumRef.current : videoGridRef.current
+        if (!listEl) {
+          window.clearTimeout(lockCapTimer)
+          if (window.__omLenis) window.__omLenis.start()
           setIsNavigating(false)
+          showGoldToast('Album not available')
+          return
+        }
+
+        ScrollTrigger.refresh()
+        const navbarHeight =
+          document.querySelector('header')?.getBoundingClientRect().height || 80
+        const rawTarget = listEl.getBoundingClientRect().top + window.scrollY - navbarHeight - 16
+        const maxScroll = ScrollTrigger.maxScroll(window)
+        const target = Math.max(0, Math.min(Math.round(rawTarget), maxScroll))
+
+        if (window.__omLenis) {
+          window.__omLenis.scrollTo(target, { immediate: true, force: true })
+        }
+        window.scrollTo({ top: target, behavior: 'instant' })
+
+        gsap.fromTo(
+          listEl,
+          { opacity: 0.7, y: 12 },
+          { opacity: 1, y: 0, duration: 0.2, ease: 'power2.out', clearProps: 'transform,opacity' }
+        )
+
+        // Correction pass after 2 animation frames
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            const rect = listEl.getBoundingClientRect()
+            if (rect.top < navbarHeight || rect.top > navbarHeight + 40) {
+              const diff = rect.top - (navbarHeight + 16)
+              const corrected = Math.max(
+                0,
+                Math.min(Math.round(window.scrollY + diff), ScrollTrigger.maxScroll(window))
+              )
+              if (window.__omLenis) {
+                window.__omLenis.scrollTo(corrected, { immediate: true, force: true })
+              }
+              window.scrollTo({ top: corrected, behavior: 'instant' })
+            }
+
+            window.clearTimeout(lockCapTimer)
+            if (window.__omLenis) {
+              window.__omLenis.start()
+            }
+            setIsNavigating(false)
+          })
         })
       })
     },
     [showGoldToast]
+  )
+
+  const scrollToPhotoAlbum = useCallback(
+    (categoryId) => openAlbum(categoryId, 'photo'),
+    [openAlbum]
   )
 
   const scrollBackToPhotoShelf = useCallback(() => {
@@ -383,52 +428,8 @@ export default function Gallery() {
   }, [])
 
   const scrollToVideoGrid = useCallback(
-    (categoryId, shelfTrigger = null) => {
-      if (getIsNavigating()) return
-      const resolvedId = categoryId || selectedVideoCategoryRef.current
-      if (!resolvedId) {
-        showGoldToast('Album not available')
-        return
-      }
-
-      setIsNavigating(true)
-      selectedVideoCategoryRef.current = resolvedId
-      setSelectedVideoCategoryId(resolvedId)
-      setVisibleVideoCount(BATCH_SIZE)
-
-      killAllScrollMotion()
-      ignoreScrollInputFor(400)
-
-      const target = shelfTrigger
-        ? Math.max(0, Math.round(shelfTrigger.end + 1 - 80))
-        : Math.max(
-          0,
-          Math.round((videoGridRef.current?.getBoundingClientRect().top || 0) + window.scrollY - 80)
-        )
-
-      if (window.__omLenis) {
-        window.__omLenis.scrollTo(target, { immediate: true, force: true })
-      }
-      window.scrollTo({ top: target, behavior: 'instant' })
-
-      if (videoGridRef.current) {
-        gsap.fromTo(
-          videoGridRef.current,
-          { opacity: 0.6, y: 12 },
-          { opacity: 1, y: 0, duration: 0.25, ease: 'power2.out', clearProps: 'transform,opacity' }
-        )
-      }
-
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
-          if (window.__omLenis) {
-            window.__omLenis.start()
-          }
-          setIsNavigating(false)
-        })
-      })
-    },
-    [showGoldToast]
+    (categoryId) => openAlbum(categoryId, 'video'),
+    [openAlbum]
   )
 
   const scrollBackToShelf = useCallback(() => {
@@ -566,6 +567,7 @@ export default function Gallery() {
               <section
                 id="photo-album-section"
                 ref={photoAlbumRef}
+                style={{ minHeight: 'calc(100svh - 80px)' }}
                 className="pt-8 pb-8 scroll-mt-28 bg-transparent relative"
               >
                 {/* Unique slug-safe anchors pre-rendered for every photo category */}
@@ -832,6 +834,7 @@ export default function Gallery() {
               <section
                 id="video-grid-section"
                 ref={videoGridRef}
+                style={{ minHeight: 'calc(100svh - 80px)' }}
                 className="pt-8 pb-8 scroll-mt-28 bg-transparent relative"
               >
                 {/* Unique slug-safe anchors pre-rendered for every video category */}
