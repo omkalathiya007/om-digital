@@ -7,8 +7,11 @@ gsap.registerPlugin(ScrollTrigger)
 
 let initialized = false
 let hasUserScrolled = false
+let isNavigating = false
 let refreshTimer = null
 let refreshCount = 0
+let inputIgnoreCleanup = null
+let inputIgnoreTimer = null
 
 export function initScrollEnvironment() {
   if (typeof window === 'undefined') return
@@ -32,6 +35,57 @@ export function resetHasUserScrolled() {
 
 export function markUserScrolled() {
   hasUserScrolled = true
+}
+
+export function getIsNavigating() {
+  return isNavigating
+}
+
+export function setIsNavigating(val) {
+  isNavigating = Boolean(val)
+}
+
+export function killAllScrollMotion() {
+  if (typeof window === 'undefined') return
+  if (window.__omLenis) {
+    window.__omLenis.stop()
+  }
+  gsap.killTweensOf(window)
+  if (document.documentElement) gsap.killTweensOf(document.documentElement)
+  if (document.body) gsap.killTweensOf(document.body)
+}
+
+export function ignoreScrollInputFor(ms = 400) {
+  if (typeof window === 'undefined') return
+  if (inputIgnoreCleanup) {
+    inputIgnoreCleanup()
+    inputIgnoreCleanup = null
+  }
+  if (inputIgnoreTimer) {
+    window.clearTimeout(inputIgnoreTimer)
+    inputIgnoreTimer = null
+  }
+
+  const blockInput = (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+  }
+
+  window.addEventListener('wheel', blockInput, { passive: false, capture: true })
+  window.addEventListener('touchmove', blockInput, { passive: false, capture: true })
+
+  inputIgnoreCleanup = () => {
+    window.removeEventListener('wheel', blockInput, { capture: true })
+    window.removeEventListener('touchmove', blockInput, { capture: true })
+  }
+
+  inputIgnoreTimer = window.setTimeout(() => {
+    if (inputIgnoreCleanup) {
+      inputIgnoreCleanup()
+      inputIgnoreCleanup = null
+    }
+    inputIgnoreTimer = null
+  }, ms)
 }
 
 export function getScrollTriggerRefreshCount() {

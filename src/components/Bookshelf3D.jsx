@@ -9,7 +9,13 @@ import { Play, Film, ChevronLeft, ChevronRight } from 'lucide-react'
 import { toWebPThumb } from '../lib/videoStore'
 import { scrollToTarget } from './SmoothScroll'
 import { useStartup } from '../lib/StartupContext'
-import { getHasUserScrolled } from '../lib/scrollManager'
+import {
+  getHasUserScrolled,
+  getIsNavigating,
+  setIsNavigating,
+  killAllScrollMotion,
+  ignoreScrollInputFor,
+} from '../lib/scrollManager'
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -205,8 +211,8 @@ export default function Bookshelf3D({
           if (s.overlayOpacity) s.overlayOpacity(pose.overlayOpacity)
         }
 
-        // Toggle pointer-events & visibility so only the active open book (rotateY < 45deg) receives button clicks
-        const isClickableOpen = pose.openness > 0.55
+        // Toggle pointer-events & visibility so only the active open book (|rotateY| <= 44deg) receives button clicks
+        const isClickableOpen = pose.openness >= 0.65 && Math.round(activeFloat) === i
         const coverEl = coverElsRef.current[i]
         if (coverEl) {
           coverEl.style.pointerEvents = isClickableOpen ? 'auto' : 'none'
@@ -353,7 +359,9 @@ export default function Bookshelf3D({
         invalidateOnRefresh: true,
         snap: {
           snapTo: (value) => {
-            if (!getHasUserScrolled()) return value
+            if (getIsNavigating() || isNavigatingToAlbumRef.current || !getHasUserScrolled()) {
+              return value
+            }
             if (value > bookPhase) return value
             const step = bookPhase / (count - 1)
             return Math.round(value / step) * step
@@ -363,7 +371,7 @@ export default function Bookshelf3D({
           ease: 'power2.out',
         },
         onUpdate: (self) => {
-          if (isNavigatingToAlbumRef.current) return
+          if (getIsNavigating() || isNavigatingToAlbumRef.current) return
           const p = Math.min(Math.max(self.progress, 0), 1)
           // Book turning phase: 0 .. bookPhase
           if (!isProgrammaticScrollRef.current) {
@@ -396,7 +404,7 @@ export default function Bookshelf3D({
     }
   }, [layoutReady, count, isMobile, reducedMotion, dims, applyFloatPose])
 
-  // Sync mobile/tap/keyboard selection smoothly when not pinned or when controlledIndex changes
+  // Sync mobile/tap/keyboard selection smoothly when not pinned
   const animateFloatTo = useCallback(
     (targetIdx) => {
       const clamped = Math.min(Math.max(targetIdx, 0), Math.max(count - 1, 0))
@@ -410,14 +418,6 @@ export default function Bookshelf3D({
     },
     [count, applyFloatPose]
   )
-
-  // Sync when controlledIndex changes externally (e.g., clicking a category chip below)
-  useEffect(() => {
-    if (reducedMotion || count === 0) return
-    if (Math.round(activeFloatRef.current) !== activeIndex && !isProgrammaticScrollRef.current) {
-      animateFloatTo(activeIndex)
-    }
-  }, [activeIndex, count, reducedMotion, animateFloatTo])
 
   const handleSelectBook = useCallback(
     (idx) => {
@@ -449,6 +449,7 @@ export default function Bookshelf3D({
   // Trigger open action safely from DOM data attributes (prevents stale closures & double-tap)
   const triggerOpenFromElement = useCallback(
     (el) => {
+      if (getIsNavigating() || isNavigatingToAlbumRef.current) return
       const now = Date.now()
       if (now - lastActionTsRef.current < 350) return
       lastActionTsRef.current = now
@@ -459,15 +460,7 @@ export default function Bookshelf3D({
       const item = items.find((it) => String(it.id) === String(categoryId)) || items[idx]
       if (!item || !onOpenAction) return
 
-      // Lock shelf onUpdate while jumping straight to the album
-      isNavigatingToAlbumRef.current = true
-      isProgrammaticScrollRef.current = true
-      window.setTimeout(() => {
-        isNavigatingToAlbumRef.current = false
-        isProgrammaticScrollRef.current = false
-      }, 500)
-
-      onOpenAction(item, idx, categoryId || item.id)
+      onOpenAction(item, idx, categoryId || item.id, stRef.current)
     },
     [items, activeIndex, onOpenAction]
   )
@@ -477,12 +470,17 @@ export default function Bookshelf3D({
     const onReturnToShelf = (e) => {
       const targetId = e?.detail?.shelfId
       if (targetId && targetId !== id) return
+      if (getIsNavigating() || isNavigatingToAlbumRef.current) return
+
       const targetIdx =
         typeof e?.detail?.index === 'number' ? e.detail.index : activeIndex
       const clamped = Math.min(Math.max(targetIdx, 0), Math.max(count - 1, 0))
 
+      setIsNavigating(true)
       isNavigatingToAlbumRef.current = true
       isProgrammaticScrollRef.current = true
+      killAllScrollMotion()
+      ignoreScrollInputFor(400)
 
       if (shelfStageRef.current) {
         gsap.set(shelfStageRef.current, { scale: 1, opacity: 1 })
@@ -494,20 +492,25 @@ export default function Bookshelf3D({
       if (st && count > 1 && !isMobile) {
         const bookPhase = 0.88
         const targetProgress = (clamped / (count - 1)) * bookPhase
-        const targetY = st.start + (st.end - st.start) * targetProgress
+        const targetY = Math.max(0, Math.round(st.start + (st.end - st.start) * targetProgress))
         if (window.__omLenis) {
-          window.__omLenis.scrollTo(targetY, { immediate: true })
-        } else {
-          window.scrollTo({ top: targetY, behavior: 'instant' })
+          window.__omLenis.scrollTo(targetY, { immediate: true, force: true })
         }
+        window.scrollTo({ top: targetY, behavior: 'instant' })
       } else if (sectionRef.current) {
         scrollToTarget(sectionRef.current, -80, true)
       }
 
-      window.setTimeout(() => {
-        isNavigatingToAlbumRef.current = false
-        isProgrammaticScrollRef.current = false
-      }, 150)
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          if (window.__omLenis) {
+            window.__omLenis.start()
+          }
+          isNavigatingToAlbumRef.current = false
+          isProgrammaticScrollRef.current = false
+          setIsNavigating(false)
+        })
+      })
     }
     window.addEventListener('om-bookshelf-return', onReturnToShelf)
     return () => window.removeEventListener('om-bookshelf-return', onReturnToShelf)
@@ -635,9 +638,9 @@ export default function Bookshelf3D({
                         data-category-id={item.id}
                         data-book-index={idx}
                         onMouseEnter={() => {
-                  if (onBookHover) onBookHover(item, idx)
-                }}
-                onClick={(e) => {
+                          if (onBookHover) onBookHover(item, idx)
+                        }}
+                        onClick={(e) => {
                           e.stopPropagation()
                           triggerOpenFromElement(e.currentTarget)
                         }}
@@ -684,9 +687,8 @@ export default function Bookshelf3D({
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
       aria-label={title}
-      className={`relative w-full bg-transparent overflow-x-clip focus:outline-none flex flex-col justify-center ${
-        isMobile ? 'py-10' : 'min-h-screen py-12'
-      }`}
+      className={`relative w-full bg-transparent overflow-x-clip focus:outline-none flex flex-col justify-center ${isMobile ? 'py-10' : 'min-h-screen py-12'
+        }`}
     >
       {/* Soft gold spotlight at top + vignette (no bright panel behind shelf) */}
       <div
@@ -782,9 +784,8 @@ export default function Bookshelf3D({
                 {/* Hover lift wrapper (lifts closed spine 8px on desktop) */}
                 <div
                   style={{ transformStyle: 'preserve-3d' }}
-                  className={`relative w-full h-full ${
-                    !isMobile && !isOpen ? 'transition-transform duration-200 ease-out group-hover:-translate-y-2' : ''
-                  }`}
+                  className={`relative w-full h-full ${!isMobile && !isOpen ? 'transition-transform duration-200 ease-out group-hover:-translate-y-2' : ''
+                    }`}
                 >
                   {/* ── 3D Right Side Edge (14px thickness) ── */}
                   <div
@@ -843,14 +844,14 @@ export default function Bookshelf3D({
                     }}
                     className="absolute inset-0 rounded-xl border overflow-hidden"
                   >
-                    {/* Brightness dimming overlay (opacity driven by quickSetter, no CSS filter) */}
+                    {/* Brightness dimming overlay (opacity driven by quickSetter, below open cover) */}
                     <div
                       ref={(el) => {
                         overlayElsRef.current[idx] = el
                       }}
                       aria-hidden="true"
                       style={{ backgroundColor: '#101010', opacity: 0 }}
-                      className="absolute inset-0 pointer-events-none z-30"
+                      className="absolute inset-0 pointer-events-none z-20"
                     />
 
                     {/* ── CLOSED BOOK SPINE FACE ── */}
@@ -881,9 +882,8 @@ export default function Bookshelf3D({
                           writingMode: 'vertical-rl',
                           transform: 'rotate(180deg)',
                         }}
-                        className={`font-['Poppins'] font-bold tracking-[0.14em] uppercase whitespace-nowrap truncate relative z-10 ${
-                          isMobile ? 'text-[10px] max-h-[240px]' : 'text-xs sm:text-sm max-h-[330px]'
-                        }`}
+                        className={`font-['Poppins'] font-bold tracking-[0.14em] uppercase whitespace-nowrap truncate relative z-10 ${isMobile ? 'text-[10px] max-h-[240px]' : 'text-xs sm:text-sm max-h-[330px]'
+                          }`}
                       >
                         {item.label}
                       </span>
@@ -897,7 +897,7 @@ export default function Bookshelf3D({
                         coverElsRef.current[idx] = el
                       }}
                       style={{ backgroundColor: '#101010', backfaceVisibility: 'hidden' }}
-                      className="absolute inset-0 flex flex-col justify-between z-20"
+                      className="absolute inset-0 flex flex-col justify-between z-30"
                     >
                       {cover ? (
                         <img
@@ -973,9 +973,9 @@ export default function Bookshelf3D({
                             data-category-id={item.id}
                             data-book-index={idx}
                             onMouseEnter={() => {
-                  if (onBookHover) onBookHover(item, idx)
-                }}
-                onClick={(e) => {
+                              if (onBookHover) onBookHover(item, idx)
+                            }}
+                            onClick={(e) => {
                               e.stopPropagation()
                               if (!isOpen) return
                               triggerOpenFromElement(e.currentTarget)
@@ -994,9 +994,8 @@ export default function Bookshelf3D({
                               boxShadow: '0 0 30px rgba(212, 175, 55, 0.45)',
                               pointerEvents: isOpen ? 'auto' : 'none',
                             }}
-                            className={`${
-                              isMobile ? 'w-14 h-14' : 'w-16 h-16'
-                            } rounded-full flex items-center justify-center group-hover:scale-110 transition-transform duration-300 cursor-pointer disabled:opacity-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4AF37]`}
+                            className={`${isMobile ? 'w-14 h-14' : 'w-16 h-16'
+                              } rounded-full flex items-center justify-center group-hover:scale-110 transition-transform duration-300 cursor-pointer disabled:opacity-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4AF37]`}
                           >
                             <Play size={isMobile ? 22 : 26} className="fill-current ml-1" />
                           </button>
@@ -1017,9 +1016,8 @@ export default function Bookshelf3D({
                         </span>
                         <h3
                           style={{ color: '#F5E6BE' }}
-                          className={`font-['Playfair_Display'] font-bold leading-tight pointer-events-none ${
-                            isMobile ? 'text-lg' : 'text-xl sm:text-2xl'
-                          }`}
+                          className={`font-['Playfair_Display'] font-bold leading-tight pointer-events-none ${isMobile ? 'text-lg' : 'text-xl sm:text-2xl'
+                            }`}
                         >
                           {item.label}
                         </h3>
@@ -1037,9 +1035,9 @@ export default function Bookshelf3D({
                           data-category-id={item.id}
                           data-book-index={idx}
                           onMouseEnter={() => {
-                  if (onBookHover) onBookHover(item, idx)
-                }}
-                onClick={(e) => {
+                            if (onBookHover) onBookHover(item, idx)
+                          }}
+                          onClick={(e) => {
                             e.stopPropagation()
                             if (!isOpen) return
                             triggerOpenFromElement(e.currentTarget)
@@ -1121,9 +1119,8 @@ export default function Bookshelf3D({
               style={{
                 backgroundColor: idx === activeIndex ? '#D4AF37' : 'rgba(212, 175, 55, 0.3)',
               }}
-              className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
-                idx === activeIndex ? 'w-7' : 'w-2'
-              }`}
+              className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${idx === activeIndex ? 'w-7' : 'w-2'
+                }`}
             />
           ))}
         </div>

@@ -3,15 +3,19 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import gsap from 'gsap'
-import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import {
   Camera, Video, Play, X, Eye, Film, ArrowUp, ChevronLeft, ChevronRight, Clock, ZoomIn, ZoomOut
 } from 'lucide-react'
 import SectionHeading from '../components/SectionHeading'
 import Bookshelf3D from '../components/Bookshelf3D'
 import Footer from '../components/Footer'
-import { scrollToTarget } from '../components/SmoothScroll'
-import { scheduleDebouncedRefresh } from '../lib/scrollManager'
+import {
+  getIsNavigating,
+  setIsNavigating,
+  killAllScrollMotion,
+  ignoreScrollInputFor,
+  runSingleScrollTriggerRefresh,
+} from '../lib/scrollManager'
 import {
   getPhotoCategories,
   getStoredPhotos,
@@ -64,6 +68,7 @@ export default function Gallery() {
     }
     return 'all'
   })
+  const selectedPhotoCategoryRef = useRef(selectedPhotoCategoryId)
   const [visiblePhotoCount, setVisiblePhotoCount] = useState(BATCH_SIZE)
   const [lightboxPhoto, setLightboxPhoto] = useState(null)
   const [lightboxZoomed, setLightboxZoomed] = useState(false)
@@ -75,6 +80,7 @@ export default function Gallery() {
   const [allVideos, setAllVideos] = useState(getStoredVideos)
   const [activeVideoCatIdx, setActiveVideoCatIdx] = useState(0)
   const [selectedVideoCategoryId, setSelectedVideoCategoryId] = useState('all')
+  const selectedVideoCategoryRef = useRef(selectedVideoCategoryId)
   const [visibleVideoCount, setVisibleVideoCount] = useState(BATCH_SIZE)
   const [activeVideo, setActiveVideo] = useState(null)
   const videoGridRef = useRef(null)
@@ -101,26 +107,16 @@ export default function Gallery() {
     })
   }, [])
 
-  // Reset both departments to "All" when switching tabs & refresh ScrollTrigger
+  // Reset both departments to "All" when switching tabs
   const handleSwitchDepartment = useCallback((nextDept) => {
     setDepartment(nextDept)
     setSelectedPhotoCategoryId('all')
+    selectedPhotoCategoryRef.current = 'all'
     setSelectedVideoCategoryId('all')
+    selectedVideoCategoryRef.current = 'all'
     setVisiblePhotoCount(BATCH_SIZE)
     setVisibleVideoCount(BATCH_SIZE)
   }, [])
-
-  const isFirstDeptMountRef = useRef(true)
-  useEffect(() => {
-    if (isFirstDeptMountRef.current) {
-      isFirstDeptMountRef.current = false
-      return
-    }
-    const timer = window.setTimeout(() => {
-      scheduleDebouncedRefresh(200)
-    }, 260)
-    return () => window.clearTimeout(timer)
-  }, [department])
 
   // ────────────────── PHOTO DEPARTMENT DATA ──────────────────
   const safePhotoCatIdx = useMemo(() => {
@@ -189,42 +185,62 @@ export default function Gallery() {
   }, [filteredPhotos, visiblePhotoCount])
   const remainingPhotos = Math.max(0, filteredPhotos.length - paginatedPhotos.length)
 
-  const handleSelectPhotoCategory = useCallback((idx, categoryId) => {
-    if (typeof idx === 'number' && idx >= 0) {
-      setActivePhotoCatIdx(idx)
-    }
+  // Clicking a chip changes only selectedPhotoCategoryId and the list (no scroll, no shelf move)
+  const handleSelectPhotoCategory = useCallback((_idx, categoryId) => {
     if (categoryId) {
+      selectedPhotoCategoryRef.current = categoryId
       setSelectedPhotoCategoryId(categoryId)
       setVisiblePhotoCount(BATCH_SIZE)
     }
   }, [])
 
   const scrollToPhotoAlbum = useCallback(
-    (categoryId) => {
-      const targetId = `album-${toSlug(categoryId || activePhotoCategory?.id)}`
-      const targetEl = document.getElementById(targetId) || photoAlbumRef.current
-      if (!targetEl) {
-        console.warn('Album not available for category:', categoryId)
+    (categoryId, shelfTrigger = null) => {
+      if (getIsNavigating()) return
+      const resolvedId = categoryId || selectedPhotoCategoryRef.current
+      if (!resolvedId) {
         showGoldToast('Album not available')
         return
       }
-      ScrollTrigger.refresh()
+
+      setIsNavigating(true)
+      selectedPhotoCategoryRef.current = resolvedId
+      setSelectedPhotoCategoryId(resolvedId)
+      setVisiblePhotoCount(BATCH_SIZE)
+
+      killAllScrollMotion()
+      ignoreScrollInputFor(400)
+
+      const target = shelfTrigger
+        ? Math.max(0, Math.round(shelfTrigger.end + 1 - 80))
+        : Math.max(
+          0,
+          Math.round((photoAlbumRef.current?.getBoundingClientRect().top || 0) + window.scrollY - 80)
+        )
+
+      if (window.__omLenis) {
+        window.__omLenis.scrollTo(target, { immediate: true, force: true })
+      }
+      window.scrollTo({ top: target, behavior: 'instant' })
+
+      if (photoAlbumRef.current) {
+        gsap.fromTo(
+          photoAlbumRef.current,
+          { opacity: 0.6, y: 12 },
+          { opacity: 1, y: 0, duration: 0.25, ease: 'power2.out', clearProps: 'transform,opacity' }
+        )
+      }
+
       window.requestAnimationFrame(() => {
-        if (!scrollToTarget(targetEl, -80, true)) {
-          console.warn('Album not available for category:', categoryId)
-          showGoldToast('Album not available')
-          return
-        }
-        if (photoAlbumRef.current) {
-          gsap.fromTo(
-            photoAlbumRef.current,
-            { opacity: 0, y: 24 },
-            { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out', clearProps: 'transform,opacity' }
-          )
-        }
+        window.requestAnimationFrame(() => {
+          if (window.__omLenis) {
+            window.__omLenis.start()
+          }
+          setIsNavigating(false)
+        })
       })
     },
-    [activePhotoCategory, showGoldToast]
+    [showGoldToast]
   )
 
   const scrollBackToPhotoShelf = useCallback(() => {
@@ -357,42 +373,62 @@ export default function Gallery() {
     [paginatedVideos, isVideoReel]
   )
 
-  const handleSelectVideoCategory = useCallback((idx, categoryId) => {
-    if (typeof idx === 'number' && idx >= 0) {
-      setActiveVideoCatIdx(idx)
-    }
+  // Clicking a chip changes only selectedVideoCategoryId and the list (no scroll, no shelf move)
+  const handleSelectVideoCategory = useCallback((_idx, categoryId) => {
     if (categoryId) {
+      selectedVideoCategoryRef.current = categoryId
       setSelectedVideoCategoryId(categoryId)
       setVisibleVideoCount(BATCH_SIZE)
     }
   }, [])
 
   const scrollToVideoGrid = useCallback(
-    (categoryId) => {
-      const targetId = `videos-${toSlug(categoryId || activeCategory?.id)}`
-      const targetEl = document.getElementById(targetId) || videoGridRef.current
-      if (!targetEl) {
-        console.warn('Album not available for category:', categoryId)
+    (categoryId, shelfTrigger = null) => {
+      if (getIsNavigating()) return
+      const resolvedId = categoryId || selectedVideoCategoryRef.current
+      if (!resolvedId) {
         showGoldToast('Album not available')
         return
       }
-      ScrollTrigger.refresh()
+
+      setIsNavigating(true)
+      selectedVideoCategoryRef.current = resolvedId
+      setSelectedVideoCategoryId(resolvedId)
+      setVisibleVideoCount(BATCH_SIZE)
+
+      killAllScrollMotion()
+      ignoreScrollInputFor(400)
+
+      const target = shelfTrigger
+        ? Math.max(0, Math.round(shelfTrigger.end + 1 - 80))
+        : Math.max(
+          0,
+          Math.round((videoGridRef.current?.getBoundingClientRect().top || 0) + window.scrollY - 80)
+        )
+
+      if (window.__omLenis) {
+        window.__omLenis.scrollTo(target, { immediate: true, force: true })
+      }
+      window.scrollTo({ top: target, behavior: 'instant' })
+
+      if (videoGridRef.current) {
+        gsap.fromTo(
+          videoGridRef.current,
+          { opacity: 0.6, y: 12 },
+          { opacity: 1, y: 0, duration: 0.25, ease: 'power2.out', clearProps: 'transform,opacity' }
+        )
+      }
+
       window.requestAnimationFrame(() => {
-        if (!scrollToTarget(targetEl, -80, true)) {
-          console.warn('Album not available for category:', categoryId)
-          showGoldToast('Album not available')
-          return
-        }
-        if (videoGridRef.current) {
-          gsap.fromTo(
-            videoGridRef.current,
-            { opacity: 0, y: 24 },
-            { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out', clearProps: 'transform,opacity' }
-          )
-        }
+        window.requestAnimationFrame(() => {
+          if (window.__omLenis) {
+            window.__omLenis.start()
+          }
+          setIsNavigating(false)
+        })
       })
     },
-    [activeCategory, showGoldToast]
+    [showGoldToast]
   )
 
   const scrollBackToShelf = useCallback(() => {
@@ -491,7 +527,9 @@ export default function Gallery() {
         <AnimatePresence
           mode="wait"
           onExitComplete={() => {
-            ScrollTrigger.refresh()
+            window.requestAnimationFrame(() => {
+              runSingleScrollTriggerRefresh()
+            })
           }}
         >
           {department === 'photo' ? (
@@ -513,14 +551,9 @@ export default function Gallery() {
                   activeIndex={safePhotoCatIdx}
                   onActiveChange={(idx) => setActivePhotoCatIdx(idx)}
                   onBookHover={(_, idx) => preloadPhotoCategory(photoCategories[idx])}
-                  onOpenAction={(item, idx, categoryId) => {
+                  onOpenAction={(item, _idx, categoryId, shelfTrigger) => {
                     const resolvedId = categoryId || item?.id
-                    const matchedIdx = photoCategories.findIndex(
-                      (c) => String(c.id) === String(resolvedId)
-                    )
-                    const nextIdx = matchedIdx >= 0 ? matchedIdx : idx
-                    handleSelectPhotoCategory(nextIdx, resolvedId)
-                    scrollToPhotoAlbum(resolvedId)
+                    scrollToPhotoAlbum(resolvedId, shelfTrigger)
                   }}
                   showPlayIcon={false}
                   showFormatBadge={false}
@@ -784,14 +817,9 @@ export default function Gallery() {
                   activeIndex={safeVideoCatIdx}
                   onActiveChange={(idx) => setActiveVideoCatIdx(idx)}
                   onBookHover={(_, idx) => preloadVideoCategory(videoCategories[idx])}
-                  onOpenAction={(item, idx, categoryId) => {
+                  onOpenAction={(item, _idx, categoryId, shelfTrigger) => {
                     const resolvedId = categoryId || item?.id
-                    const matchedIdx = videoCategories.findIndex(
-                      (c) => String(c.id) === String(resolvedId)
-                    )
-                    const nextIdx = matchedIdx >= 0 ? matchedIdx : idx
-                    handleSelectVideoCategory(nextIdx, resolvedId)
-                    scrollToVideoGrid(resolvedId)
+                    scrollToVideoGrid(resolvedId, shelfTrigger)
                   }}
                   showPlayIcon={true}
                   showFormatBadge={true}
@@ -1460,8 +1488,8 @@ export default function Gallery() {
               >
                 <div
                   className={`relative bg-[#101010] rounded-2xl overflow-hidden border border-[#D4AF37]/50 shadow-2xl w-full ${activeVideo.isReel
-                      ? 'max-w-[340px] sm:max-w-[380px] aspect-[9/16] max-h-[80vh]'
-                      : 'max-w-4xl aspect-video'
+                    ? 'max-w-[340px] sm:max-w-[380px] aspect-[9/16] max-h-[80vh]'
+                    : 'max-w-4xl aspect-video'
                     }`}
                 >
                   {ytId ? (
