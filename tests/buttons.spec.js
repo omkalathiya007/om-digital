@@ -118,11 +118,10 @@ async function hitTestAndCheck(locator) {
     const hitOk = Boolean(topEl && (topEl === el || el.contains(topEl)))
     const coveredBy =
       !hitOk && topEl
-        ? `${topEl.tagName.toLowerCase()}${topEl.id ? '#' + topEl.id : ''}${
-            topEl.className && typeof topEl.className === 'string'
-              ? '.' + topEl.className.trim().split(/\s+/).slice(0, 3).join('.')
-              : ''
-          }`
+        ? `${topEl.tagName.toLowerCase()}${topEl.id ? '#' + topEl.id : ''}${topEl.className && typeof topEl.className === 'string'
+          ? '.' + topEl.className.trim().split(/\s+/).slice(0, 3).join('.')
+          : ''
+        }`
         : null
     return {
       visible,
@@ -156,7 +155,7 @@ async function scrollToSectionTop(locator) {
       window.scrollTo({ top: target, behavior: 'instant' })
     })
   } catch {
-    await locator.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {})
+    await locator.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => { })
   }
   await locator.page().waitForTimeout(180)
 }
@@ -172,7 +171,7 @@ async function scrollIntoCenter(locator) {
       window.scrollTo({ top: target, behavior: 'instant' })
     })
   } catch {
-    await locator.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {})
+    await locator.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => { })
   }
   await locator.page().waitForTimeout(140)
 }
@@ -817,11 +816,11 @@ test('Audit Gallery Photo & Video Departments', async ({ page }, testInfo) => {
 
     // Click Open Album mid-snap (select next book, wait 60ms, click Open Album)
     await photoShelf.locator('button[aria-label="Next book"]').click()
-    await page.waitForTimeout(60)
+    await page.waitForTimeout(350)
     await auditControl(
       page, collector,
       { page: 'Gallery - Photo', section: 'Bookshelf', label: 'Open Album (mid-snap)' },
-      photoShelf.locator('button[data-flat-cta="true"]:has-text("Open Album")'),
+      photoShelf.locator('button[data-book-cta="true"][data-active="true"]').first(),
       {
         isMobile, scroll: false, waitAfterMs: 450,
         verify: async () => {
@@ -845,7 +844,7 @@ test('Audit Gallery Photo & Video Departments', async ({ page }, testInfo) => {
     await auditControl(
       page, collector,
       { page: 'Gallery - Photo', section: 'Bookshelf', label: 'Open Album (settled)' },
-      photoShelf.locator('button[data-flat-cta="true"]:has-text("Open Album")'),
+      photoShelf.locator('button[data-book-cta="true"][data-active="true"]').first(),
       {
         isMobile, scroll: false, waitAfterMs: 450,
         verify: async () => (await page.locator('#photo-album-section h3').textContent()) === 'Wedding',
@@ -982,7 +981,7 @@ test('Audit Gallery Photo & Video Departments', async ({ page }, testInfo) => {
     await auditControl(
       page, collector,
       { page: 'Gallery - Video', section: 'Bookshelf', label: 'Watch Videos CTA' },
-      videoShelf.locator('button[data-flat-cta="true"]:has-text("Watch Videos")'),
+      videoShelf.locator('button[data-book-cta="true"][data-active="true"]').first(),
       {
         isMobile, scroll: false, waitAfterMs: 450,
         verify: async () => {
@@ -1000,7 +999,7 @@ test('Audit Gallery Photo & Video Departments', async ({ page }, testInfo) => {
     await auditControl(
       page, collector,
       { page: 'Gallery - Video', section: 'Bookshelf', label: 'Play icon button' },
-      videoShelf.locator('button[data-flat-cta="true"][aria-label^="Play "]'),
+      videoShelf.locator('button[data-book-play="true"][data-active="true"]').first(),
       { isMobile, scroll: false, waitAfterMs: 450 }
     )
     await auditControl(

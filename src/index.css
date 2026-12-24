@@ -297,3 +297,147 @@
 .photo-card-glow:hover::after {
   opacity: 1;
 }
+
+/* ---------- Bookshelf3D raised CTA inside book front face ---------- */
+@keyframes bookshelfCtaShine {
+  0%, 72% {
+    transform: translateX(-130%) skewX(-20deg);
+    opacity: 0;
+  }
+  78% {
+    opacity: 0.65;
+  }
+  96% {
+    transform: translateX(220%) skewX(-20deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(220%) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+.bookshelf-cta-btn {
+  outline: none;
+  border: none;
+  padding: 0;
+  background: transparent;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.bookshelf-cta-btn:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
+}
+
+.bookshelf-cta-inner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32);
+  color: #101010;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+  transition: transform 0.18s ease-out, box-shadow 0.2s ease-out;
+}
+
+.bookshelf-cta-btn:hover .bookshelf-cta-inner {
+  transform: scale(1.03);
+}
+
+.bookshelf-cta-btn:active .bookshelf-cta-inner {
+  transform: scale(0.97);
+}
+
+.bookshelf-cta-btn:focus-visible .bookshelf-cta-inner {
+  box-shadow: 0 0 0 2px rgba(212, 175, 55, 0.55), 0 0 20px rgba(212, 175, 55, 0.45);
+}
+
+.bookshelf-cta-shine {
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 240, 0.72) 50%,
+    transparent 100%
+  );
+  transform: translateX(-130%) skewX(-20deg);
+  opacity: 0;
+  pointer-events: none;
+  animation: bookshelfCtaShine 4s ease-in-out infinite;
+  animation-play-state: paused;
+}
+
+.bookshelf-cta-btn[data-active="true"] .bookshelf-cta-shine {
+  animation-play-state: running;
+}
+
+.bookshelf-cta-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.18s ease-out;
+}
+
+.bookshelf-cta-btn:hover .bookshelf-cta-icon {
+  transform: translateX(4px);
+}
+
+.bookshelf-play-btn {
+  border: none;
+  padding: 0;
+  background: transparent;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.bookshelf-play-btn:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 4px;
+}
+
+.bookshelf-play-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32);
+  color: #101010;
+  box-shadow: 0 0 30px rgba(212, 175, 55, 0.45);
+  transition: transform 0.18s ease-out, box-shadow 0.2s ease-out;
+}
+
+.bookshelf-play-btn:hover .bookshelf-play-inner {
+  transform: scale(1.06);
+}
+
+.bookshelf-play-btn:active .bookshelf-play-inner {
+  transform: scale(0.95);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bookshelf-cta-shine {
+    display: none !important;
+    animation: none !important;
+  }
+  .bookshelf-cta-inner,
+  .bookshelf-cta-icon,
+  .bookshelf-play-inner {
+    transition: opacity 0.2s ease !important;
+  }
+  .bookshelf-cta-btn:hover .bookshelf-cta-inner,
+  .bookshelf-cta-btn:active .bookshelf-cta-inner,
+  .bookshelf-cta-btn:hover .bookshelf-cta-icon,
+  .bookshelf-play-btn:hover .bookshelf-play-inner,
+  .bookshelf-play-btn:active .bookshelf-play-inner {
+    transform: none !important;
+  }
+}
