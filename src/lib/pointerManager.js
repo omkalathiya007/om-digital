@@ -45,7 +45,7 @@ export function getCachedRect(el) {
 }
 
 export function registerRectElement(el) {
-  if (!el) return () => {}
+  if (!el) return () => { }
   rectEntries.set(el, { rect: el.getBoundingClientRect() })
   return () => {
     rectEntries.delete(el)
@@ -79,20 +79,8 @@ function onPointerUpdate(e) {
   const coalesced = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null
   const latest = coalesced && coalesced.length > 0 ? coalesced[coalesced.length - 1] : e
 
-  let nextX = latest.clientX
-  let nextY = latest.clientY
-
-  // Use one-frame prediction when available and pointer is actively moving
-  if (typeof e.getPredictedEvents === 'function') {
-    const predicted = e.getPredictedEvents()
-    if (predicted && predicted.length > 0) {
-      const p = predicted[0]
-      if (Number.isFinite(p.clientX) && Number.isFinite(p.clientY)) {
-        nextX = p.clientX
-        nextY = p.clientY
-      }
-    }
-  }
+  const nextX = latest.clientX
+  const nextY = latest.clientY
 
   const now = performance.now()
   const dt = state.lastTs > 0 ? Math.max((now - state.lastTs) / 1000, 0.001) : 0.016

@@ -1,7 +1,7 @@
 // src/components/MouseSpotlight.jsx
-// 1:1 real-time gold mouse spotlight portal attached to document.body.
-// Uses shared pointerManager (pointermove + pointerrawupdate + getCoalescedEvents),
-// follow factor = 1 (zero smoothing), no mix-blend-mode/blur, and contain: strict.
+// Single soft gold glow portal attached to document.body (no dot, no ring).
+// Follows the pointer 1:1 (follow factor 1, zero smoothing) via pointerManager.
+// Size comes from :root CSS variable --cursor-glow-size (120px default, capped at 160px).
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation } from 'react-router-dom'
@@ -12,8 +12,27 @@ import {
   getPointerState,
 } from '../lib/pointerManager'
 
-const SIZE = 200
-const HALF = SIZE / 2
+const MAX_GLOW_SIZE = 160
+const DEFAULT_GLOW_SIZE = 120
+const HOVER_GLOW_SIZE = 150
+const INPUT_GLOW_SIZE = 70
+const PRESS_SCALE = 0.9
+
+// Peak radial-gradient alpha is 0.22; default sits at 0.94 and brightens +0.06 to 1.0 on hover.
+const DEFAULT_GLOW_OPACITY = 0.94
+const HOVER_GLOW_OPACITY = 1
+const INPUT_GLOW_OPACITY = 0.1
+
+function readGlowSize() {
+  if (typeof window === 'undefined') return DEFAULT_GLOW_SIZE
+  const raw = parseFloat(
+    window.getComputedStyle(document.documentElement).getPropertyValue('--cursor-glow-size')
+  )
+  return Math.min(
+    MAX_GLOW_SIZE,
+    Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_GLOW_SIZE
+  )
+}
 
 export default function MouseSpotlight() {
   const { pathname } = useLocation()
@@ -31,7 +50,7 @@ export default function MouseSpotlight() {
   const outerRef = useRef(null)
   const innerRef = useRef(null)
   const activeCardRef = useRef(null)
-  const iframeOpenRef = useRef(false)
+  const glowSizeRef = useRef(DEFAULT_GLOW_SIZE)
 
   useEffect(() => {
     const hoverMq = window.matchMedia('(hover: hover) and (pointer: fine)')
@@ -51,37 +70,57 @@ export default function MouseSpotlight() {
   useEffect(() => {
     if (!enabled) return
 
-    const updateVisual = (st) => {
+    glowSizeRef.current = readGlowSize()
+
+    const applyVisual = (st) => {
       const inner = innerRef.current
       if (!inner) return
 
-      const hidden = !st.visible || st.iframeOpen || iframeOpenRef.current
-      if (hidden) {
+      // Hide only when the pointer leaves the window (never because of speed).
+      if (!st.visible) {
         inner.style.opacity = '0'
         return
       }
 
+      const glowSize = glowSizeRef.current
       const target = st.target
-      let scale = 1
-      let opacity = 0.92
+      const closest =
+        target && typeof target.closest === 'function' ? target.closest.bind(target) : null
 
-      if (
+      const isInputOrAdmin =
         isAdminRoute ||
-        (target && target.closest && target.closest('input, textarea, select, [data-admin-panel]'))
-      ) {
-        scale = 0.6 // 120px
-        opacity = 0.12
-      } else if (
-        target &&
-        target.closest &&
-        target.closest('a, button, [role="button"], .bookshelf-book, .masonry-item')
-      ) {
-        scale = reducedMotion ? 1 : 1.3 // 260px
-        opacity = reducedMotion ? 0.92 : 1
+        Boolean(
+          closest &&
+            closest('input, textarea, select, [contenteditable="true"], [data-admin-panel]')
+        )
+
+      const isDirectMedia =
+        !isInputOrAdmin &&
+        Boolean(
+          closest &&
+            (closest('.lightbox-overlay img, .lightbox-overlay video') ||
+              ((target.tagName === 'IMG' || target.tagName === 'VIDEO') &&
+                !closest('a, button, .bookshelf-book, [data-book-cta], [data-book-play]')))
+        )
+
+      const isClickable =
+        !isInputOrAdmin &&
+        !isDirectMedia &&
+        Boolean(closest && closest('a, button, [role="button"], .bookshelf-book, .masonry-item'))
+
+      let scale = 1
+      let opacity = DEFAULT_GLOW_OPACITY
+
+      if (isInputOrAdmin) {
+        scale = Math.min(INPUT_GLOW_SIZE, MAX_GLOW_SIZE) / glowSize
+        opacity = INPUT_GLOW_OPACITY
+      } else if (isClickable && !reducedMotion) {
+        scale = Math.min(HOVER_GLOW_SIZE, MAX_GLOW_SIZE) / glowSize
+        opacity = HOVER_GLOW_OPACITY
       }
 
       if (st.pressed && !reducedMotion) {
-        scale = 0.85
+        scale = PRESS_SCALE
       }
 
       inner.style.transform = `scale(${scale})`
@@ -90,18 +129,14 @@ export default function MouseSpotlight() {
 
     const applyImmediate = (st) => {
       const outer = outerRef.current
-      if (!outer) return
-      // 1:1 instant tracking with zero smoothing
-      outer.style.transform = `translate3d(${st.x - HALF}px, ${st.y - HALF}px, 0)`
-      updateVisual(st)
+      if (outer && st.visible) {
+        const size = glowSizeRef.current
+        outer.style.transform = `translate3d(${st.x - size / 2}px, ${st.y - size / 2}px, 0)`
+      }
+      applyVisual(st)
     }
 
     const applyFrame = (st, isFast) => {
-      const outer = outerRef.current
-      if (outer && st.visible) {
-        outer.style.transform = `translate3d(${st.x - HALF}px, ${st.y - HALF}px, 0)`
-      }
-
       // Optional photo card edge highlight (cached rect, paused above 2000px/s)
       const nextCard =
         !isFast && st.target && st.target.closest ? st.target.closest('.photo-card-glow') : null
@@ -119,15 +154,14 @@ export default function MouseSpotlight() {
       }
     }
 
-    // Watch for YouTube iframe popups opening/closing so light hides over iframes & restores on close
-    const observer = new MutationObserver(() => {
-      const hasIframe = Boolean(document.querySelector('.lightbox-overlay iframe'))
-      if (hasIframe !== iframeOpenRef.current) {
-        iframeOpenRef.current = hasIframe
-        updateVisual(getPointerState())
+    const onResize = () => {
+      glowSizeRef.current = readGlowSize()
+      const current = getPointerState()
+      if (current.visible) {
+        applyImmediate(current)
       }
-    })
-    observer.observe(document.body, { childList: true, subtree: true })
+    }
+    window.addEventListener('resize', onResize, { passive: true })
 
     // Sync immediately on route change if pointer is already known
     const initialState = getPointerState()
@@ -139,7 +173,7 @@ export default function MouseSpotlight() {
     const unsubFrame = subscribePointerFrame(applyFrame)
 
     return () => {
-      observer.disconnect()
+      window.removeEventListener('resize', onResize)
       unsubImmediate()
       unsubFrame()
       if (activeCardRef.current) {
@@ -155,49 +189,41 @@ export default function MouseSpotlight() {
   return createPortal(
     <div
       ref={outerRef}
+      data-cursor-layer="glow"
       aria-hidden="true"
       style={{
         position: 'fixed',
         top: 0,
         left: 0,
-        width: `${SIZE}px`,
-        height: `${SIZE}px`,
+        width: 'var(--cursor-glow-size)',
+        height: 'var(--cursor-glow-size)',
+        maxWidth: `${MAX_GLOW_SIZE}px`,
+        maxHeight: `${MAX_GLOW_SIZE}px`,
         borderRadius: '50%',
         pointerEvents: 'none',
         zIndex: 9999,
         willChange: 'transform',
-        contain: 'strict',
-        transform: `translate3d(-${SIZE}px, -${SIZE}px, 0)`,
+        contain: 'layout style',
+        transform: 'translate3d(-999px, -999px, 0)',
       }}
     >
       <div
         ref={innerRef}
+        data-cursor-inner="glow"
         style={{
           width: '100%',
           height: '100%',
           borderRadius: '50%',
-          position: 'relative',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
           background:
-            'radial-gradient(circle, rgba(212,175,55,0.34) 0%, rgba(212,175,55,0.14) 40%, rgba(212,175,55,0) 70%)',
+            'radial-gradient(circle, rgba(212,175,55,0.22) 0%, rgba(212,175,55,0.08) 45%, transparent 70%)',
           opacity: 0,
           transform: 'scale(1)',
+          transformOrigin: 'center',
           transition: reducedMotion ? 'none' : 'transform 0.2s ease-out, opacity 0.2s ease-out',
           willChange: 'transform, opacity',
+          pointerEvents: 'none',
         }}
-      >
-        <span
-          style={{
-            width: '6px',
-            height: '6px',
-            borderRadius: '50%',
-            backgroundColor: '#F5E6BE',
-            opacity: 0.9,
-          }}
-        />
-      </div>
+      />
     </div>,
     document.body
   )

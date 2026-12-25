@@ -29,6 +29,9 @@
   --glow: rgba(212, 175, 55, 0.35);
   --gold-gradient: linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32);
 
+  /* Custom cursor glow size (single source of truth; capped at 160px in JS) */
+  --cursor-glow-size: 120px;
+
   /* Compatibility aliases for existing sections */
   --bg-card: #242424;
   --bg-card-glass: rgba(36, 36, 36, 0.72);
