@@ -128,12 +128,14 @@
 }
 
 /* ---------- Glassmorphism card — semi-transparent so 3D peeks through ---------- */
+@layer components {
 .glass-card {
   background: var(--bg-card-glass);
   -webkit-backdrop-filter: blur(18px);
   backdrop-filter: blur(18px);
   border: 1px solid var(--border);
   border-radius: 1rem;
+}
 }
 
 /* ---------- Stable small-viewport height helpers (100vh fallback + 100svh) ---------- */
@@ -188,6 +190,7 @@
 }
 
 /* ---------- Primary accent button (cream-gold, dark text) ---------- */
+@layer components {
 .btn-gold {
   display: inline-flex;
   align-items: center;
@@ -259,6 +262,7 @@
   background: var(--accent);
   color: #0A0A0A;
 }
+}
 
 /* ---------- Scrollbar ---------- */
 ::-webkit-scrollbar {
@@ -313,6 +317,7 @@
 }
 
 /* ---------- Lightbox overlay (modals band: 100-200) ---------- */
+@layer components {
 .lightbox-overlay {
   position: fixed;
   inset: 0;
@@ -321,6 +326,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+}
 }
 
 /* ---------- 3D tilt helper ---------- */
@@ -335,11 +341,9 @@
   inset: 0;
   border-radius: inherit;
   padding: 1px;
-  background: radial-gradient(
-    180px circle at var(--mx, -999px) var(--my, -999px),
-    rgba(212, 175, 55, 0.75),
-    transparent 65%
-  );
+  background: radial-gradient(180px circle at var(--mx, -999px) var(--my, -999px),
+      rgba(212, 175, 55, 0.75),
+      transparent 65%);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
@@ -354,17 +358,22 @@
 
 /* ---------- Bookshelf3D raised CTA inside book front face ---------- */
 @keyframes bookshelfCtaShine {
-  0%, 72% {
+
+  0%,
+  72% {
     transform: translateX(-130%) skewX(-20deg);
     opacity: 0;
   }
+
   78% {
     opacity: 0.65;
   }
+
   96% {
     transform: translateX(220%) skewX(-20deg);
     opacity: 0;
   }
+
   100% {
     transform: translateX(220%) skewX(-20deg);
     opacity: 0;
@@ -416,12 +425,10 @@
   position: absolute;
   inset: 0;
   width: 45%;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 240, 0.72) 50%,
-    transparent 100%
-  );
+  background: linear-gradient(90deg,
+      transparent 0%,
+      rgba(255, 255, 240, 0.72) 50%,
+      transparent 100%);
   transform: translateX(-130%) skewX(-20deg);
   opacity: 0;
   pointer-events: none;
@@ -482,11 +489,13 @@
     display: none !important;
     animation: none !important;
   }
+
   .bookshelf-cta-inner,
   .bookshelf-cta-icon,
   .bookshelf-play-inner {
     transition: opacity 0.2s ease !important;
   }
+
   .bookshelf-cta-btn:hover .bookshelf-cta-inner,
   .bookshelf-cta-btn:active .bookshelf-cta-inner,
   .bookshelf-cta-btn:hover .bookshelf-cta-icon,

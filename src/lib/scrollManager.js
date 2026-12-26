@@ -17,6 +17,7 @@ let refreshTimer = null
 let refreshCount = 0
 let inputIgnoreCleanup = null
 let inputIgnoreTimer = null
+let unlockScrollTimer = null
 let stableViewportHeight = 0
 let lastMeasuredWidth = 0
 
@@ -104,6 +105,10 @@ export function setIsNavigating(val) {
     window.clearTimeout(navSafetyTimer)
     navSafetyTimer = null
   }
+  if (!next && unlockScrollTimer) {
+    window.clearTimeout(unlockScrollTimer)
+    unlockScrollTimer = null
+  }
   if (next && typeof window !== 'undefined') {
     // Safety timeout: never allow a navigation lock to stay stuck > 1s
     navSafetyTimer = window.setTimeout(() => {
@@ -129,10 +134,16 @@ export function cleanupScrollInputIgnore() {
 }
 
 export function releaseAllScrollLocks() {
+  if (unlockScrollTimer) {
+    window.clearTimeout(unlockScrollTimer)
+    unlockScrollTimer = null
+  }
   setIsNavigating(false)
   cleanupScrollInputIgnore()
   if (typeof document !== 'undefined') {
     document.body.style.overflow = ''
+    document.documentElement.style.overflow = ''
+    document.body.style.paddingRight = ''
   }
   if (typeof window !== 'undefined' && window.__omLenis) {
     window.__omLenis.start()
@@ -156,7 +167,7 @@ export function ignoreScrollInputFor(ms = 350) {
   if (safeMs === 0) return
 
   const blockInput = (e) => {
-    e.preventDefault()
+    if (e.cancelable) e.preventDefault()
     e.stopPropagation()
   }
 
@@ -186,6 +197,11 @@ export function scrollToPosition(top, { immediate = true, lockMs = 0 } = {}) {
   if (typeof window === 'undefined') return false
   const clampedTop = Math.max(0, Math.round(top))
 
+  if (unlockScrollTimer) {
+    window.clearTimeout(unlockScrollTimer)
+    unlockScrollTimer = null
+  }
+
   if (lockMs > 0) {
     setIsNavigating(true)
     killAllScrollMotion()
@@ -194,14 +210,19 @@ export function scrollToPosition(top, { immediate = true, lockMs = 0 } = {}) {
 
   if (window.__omLenis) {
     window.__omLenis.scrollTo(clampedTop, { immediate, force: true })
+    if (immediate) {
+      window.scrollTo({ top: clampedTop, behavior: 'instant' })
+    }
+  } else {
+    window.scrollTo({
+      top: clampedTop,
+      behavior: immediate ? 'instant' : 'smooth',
+    })
   }
-  window.scrollTo({
-    top: clampedTop,
-    behavior: immediate ? 'instant' : 'smooth',
-  })
 
   if (lockMs > 0) {
-    window.setTimeout(() => {
+    unlockScrollTimer = window.setTimeout(() => {
+      unlockScrollTimer = null
       cleanupScrollInputIgnore()
       if (window.__omLenis && document.body.style.overflow !== 'hidden') {
         window.__omLenis.start()
@@ -214,7 +235,21 @@ export function scrollToPosition(top, { immediate = true, lockMs = 0 } = {}) {
 
 export function scrollToElement(target, { offset = -80, immediate = true, lockMs = 0 } = {}) {
   if (typeof window === 'undefined') return false
-  const el = typeof target === 'string' ? document.querySelector(target) : target
+  let el = null
+  if (typeof target === 'string') {
+    if (target.startsWith('#') && target.length > 1) {
+      el = document.getElementById(target.slice(1))
+    }
+    if (!el) {
+      try {
+        el = document.querySelector(target)
+      } catch {
+        return false
+      }
+    }
+  } else {
+    el = target
+  }
   if (!el) return false
   const top = el.getBoundingClientRect().top + window.scrollY + offset
   return scrollToPosition(top, { immediate, lockMs })
@@ -257,6 +292,8 @@ export function setupUserScrollListeners() {
     hasUserScrolled = true
   }
   const onKeyDown = (e) => {
+    const tag = e.target?.tagName?.toLowerCase()
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return
     const scrollKeys = [
       'ArrowDown',
       'ArrowUp',
@@ -272,6 +309,8 @@ export function setupUserScrollListeners() {
     }
   }
   const onPointerDown = (e) => {
+    if (e.pointerType === 'touch') return
+    if (document.documentElement.clientWidth >= window.innerWidth) return
     if (e.clientX >= document.documentElement.clientWidth - 20) {
       hasUserScrolled = true
     }

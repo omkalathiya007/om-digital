@@ -18,6 +18,7 @@ import {
   setIsNavigating,
   killAllScrollMotion,
   ignoreScrollInputFor,
+  cleanupScrollInputIgnore,
   classifySwipeIntent,
   scrollToPosition,
   runSingleScrollTriggerRefresh,
@@ -93,6 +94,25 @@ export default function Gallery() {
   const videoGridRef = useRef(null)
   const [toastMessage, setToastMessage] = useState('')
   const toastTimerRef = useRef(null)
+  const navTimerRef = useRef(null)
+  const navRafsRef = useRef([])
+  const photoDialogRef = useRef(null)
+  const photoCloseBtnRef = useRef(null)
+  const videoDialogRef = useRef(null)
+  const videoCloseBtnRef = useRef(null)
+  const lastFocusedElRef = useRef(null)
+  const modalOpen = Boolean(lightboxPhoto || activeVideo)
+
+  const cancelPendingOpenAlbum = useCallback(() => {
+    if (navTimerRef.current) {
+      window.clearTimeout(navTimerRef.current)
+      navTimerRef.current = null
+    }
+    if (navRafsRef.current.length > 0) {
+      navRafsRef.current.forEach((id) => window.cancelAnimationFrame(id))
+      navRafsRef.current = []
+    }
+  }, [])
 
   const showGoldToast = useCallback((msg) => {
     setToastMessage(msg)
@@ -114,25 +134,92 @@ export default function Gallery() {
       unsubSettings()
       unsubPhotos()
       unsubVideos()
+      cancelPendingOpenAlbum()
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
     }
-  }, [])
+  }, [cancelPendingOpenAlbum])
 
-  // Lock background scroll while a photo or video modal is open
+  // Sync ?category= query parameter changes after initial mount
   useEffect(() => {
-    const modalOpen = Boolean(lightboxPhoto || activeVideo)
-    if (!modalOpen) return
-    const prevOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    if (window.__omLenis) window.__omLenis.stop()
-    return () => {
-      document.body.style.overflow = prevOverflow
-      if (window.__omLenis) window.__omLenis.start()
+    const qCat = searchParams.get('category')
+    if (!qCat) return
+    const foundIdx = photoCategories.findIndex(
+      (c) => c.name.trim().toLowerCase() === qCat.trim().toLowerCase()
+    )
+    if (foundIdx >= 0) {
+      const cat = photoCategories[foundIdx]
+      setActivePhotoCatIdx(foundIdx)
+      setSelectedPhotoCategoryId(cat.id)
+      selectedPhotoCategoryRef.current = cat.id
+      setVisiblePhotoCount(BATCH_SIZE)
     }
-  }, [lightboxPhoto, activeVideo])
+  }, [searchParams, photoCategories])
+
+  // Lock background scroll & trap focus while a photo or video modal is open (runs only on open/close)
+  useEffect(() => {
+    if (!modalOpen) return
+    lastFocusedElRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+
+    const html = document.documentElement
+    const body = document.body
+    const scrollbarWidth = window.innerWidth - html.clientWidth
+    const prevPaddingRight = body.style.paddingRight
+
+    if (scrollbarWidth > 0) {
+      body.style.paddingRight = `${scrollbarWidth}px`
+    }
+    html.style.overflow = 'hidden'
+    body.style.overflow = 'hidden'
+    if (window.__omLenis) window.__omLenis.stop()
+
+    const focusRaf = window.requestAnimationFrame(() => {
+      const closeBtn = photoCloseBtnRef.current || videoCloseBtnRef.current
+      closeBtn?.focus()
+    })
+
+    const onTabTrap = (e) => {
+      if (e.key !== 'Tab') return
+      const dialog = photoDialogRef.current || videoDialogRef.current
+      if (!dialog) return
+      const focusable = Array.from(
+        dialog.querySelectorAll('a[href], button:not([disabled]), iframe, video[controls], [tabindex]:not([tabindex="-1"])')
+      ).filter((el) => el.offsetParent !== null || el === document.activeElement)
+      if (focusable.length === 0) return
+      const idx = focusable.indexOf(document.activeElement)
+      if (e.shiftKey) {
+        if (idx <= 0) {
+          e.preventDefault()
+          focusable[focusable.length - 1].focus()
+        }
+      } else if (idx === -1 || idx >= focusable.length - 1) {
+        e.preventDefault()
+        focusable[0].focus()
+      }
+    }
+    window.addEventListener('keydown', onTabTrap, true)
+
+    return () => {
+      window.cancelAnimationFrame(focusRaf)
+      window.removeEventListener('keydown', onTabTrap, true)
+      html.style.overflow = ''
+      body.style.overflow = ''
+      body.style.paddingRight = prevPaddingRight
+      if (window.__omLenis && document.body.style.overflow !== 'hidden') {
+        window.__omLenis.start()
+      }
+      const prevEl = lastFocusedElRef.current
+      lastFocusedElRef.current = null
+      if (prevEl && prevEl.isConnected) {
+        prevEl.focus()
+      }
+    }
+  }, [modalOpen])
 
   // Reset both departments to "All" when switching tabs
   const handleSwitchDepartment = useCallback((nextDept) => {
+    cancelPendingOpenAlbum()
+    cleanupScrollInputIgnore()
+    setIsNavigating(false)
     setDepartment(nextDept)
     setSelectedPhotoCategoryId('all')
     selectedPhotoCategoryRef.current = 'all'
@@ -140,7 +227,7 @@ export default function Gallery() {
     selectedVideoCategoryRef.current = 'all'
     setVisiblePhotoCount(BATCH_SIZE)
     setVisibleVideoCount(BATCH_SIZE)
-  }, [])
+  }, [cancelPendingOpenAlbum])
 
   // ────────────────── PHOTO DEPARTMENT DATA ──────────────────
   const safePhotoCatIdx = useMemo(() => {
@@ -174,10 +261,17 @@ export default function Gallery() {
   }, [isAllPhotos, photoCategories, selectedPhotoCategoryId])
 
   const selectedPhotoCatIdx = useMemo(() => {
-    if (!activePhotoCategory) return safePhotoCatIdx
-    const idx = photoCategories.findIndex((c) => String(c.id) === String(activePhotoCategory.id))
-    return idx >= 0 ? idx : safePhotoCatIdx
-  }, [photoCategories, activePhotoCategory, safePhotoCatIdx])
+    if (!activePhotoCategory) return -1
+    return photoCategories.findIndex((c) => String(c.id) === String(activePhotoCategory.id))
+  }, [photoCategories, activePhotoCategory])
+
+  // Reset stale photo category ID if it was deleted in another tab
+  useEffect(() => {
+    if (!isAllPhotos && !activePhotoCategory) {
+      selectedPhotoCategoryRef.current = 'all'
+      setSelectedPhotoCategoryId('all')
+    }
+  }, [isAllPhotos, activePhotoCategory])
 
   // Preload first 8 thumbnails of a photo category on book open or hover
   const preloadPhotoCategory = useCallback(
@@ -230,9 +324,12 @@ export default function Gallery() {
         return
       }
 
+      cancelPendingOpenAlbum()
       setIsNavigating(true)
       // Safety cap: never leave lock active longer than 300ms
-      const lockCapTimer = window.setTimeout(() => {
+      navTimerRef.current = window.setTimeout(() => {
+        navTimerRef.current = null
+        cleanupScrollInputIgnore()
         setIsNavigating(false)
       }, 300)
 
@@ -249,13 +346,23 @@ export default function Gallery() {
       killAllScrollMotion()
       ignoreScrollInputFor(300)
 
+      const finishOpen = () => {
+        if (navTimerRef.current) {
+          window.clearTimeout(navTimerRef.current)
+          navTimerRef.current = null
+        }
+        cleanupScrollInputIgnore()
+        if (window.__omLenis && document.body.style.overflow !== 'hidden') {
+          window.__omLenis.start()
+        }
+        setIsNavigating(false)
+      }
+
       // Measure AFTER React renders the filtered list and ScrollTrigger refreshes once
-      window.requestAnimationFrame(() => {
+      const raf1 = window.requestAnimationFrame(() => {
         const listEl = isPhoto ? photoAlbumRef.current : videoGridRef.current
         if (!listEl) {
-          window.clearTimeout(lockCapTimer)
-          if (window.__omLenis) window.__omLenis.start()
-          setIsNavigating(false)
+          finishOpen()
           showGoldToast('Album not available')
           return
         }
@@ -269,15 +376,9 @@ export default function Gallery() {
 
         scrollToPosition(target, { immediate: true })
 
-        gsap.fromTo(
-          listEl,
-          { opacity: 0.7, y: 12 },
-          { opacity: 1, y: 0, duration: 0.2, ease: 'power2.out', clearProps: 'transform,opacity' }
-        )
-
-        // Correction pass after 2 animation frames
-        window.requestAnimationFrame(() => {
-          window.requestAnimationFrame(() => {
+        // Correction pass BEFORE any entrance transform so rect.top is unbiased
+        const raf2 = window.requestAnimationFrame(() => {
+          const raf3 = window.requestAnimationFrame(() => {
             const rect = listEl.getBoundingClientRect()
             if (rect.top < navbarHeight || rect.top > navbarHeight + 40) {
               const diff = rect.top - (navbarHeight + 16)
@@ -288,16 +389,23 @@ export default function Gallery() {
               scrollToPosition(corrected, { immediate: true })
             }
 
-            window.clearTimeout(lockCapTimer)
-            if (window.__omLenis) {
-              window.__omLenis.start()
+            if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+              gsap.fromTo(
+                listEl,
+                { opacity: 0.7, y: 12 },
+                { opacity: 1, y: 0, duration: 0.2, ease: 'power2.out', clearProps: 'transform,opacity' }
+              )
             }
-            setIsNavigating(false)
+
+            finishOpen()
           })
+          navRafsRef.current.push(raf3)
         })
+        navRafsRef.current.push(raf2)
       })
+      navRafsRef.current.push(raf1)
     },
-    [showGoldToast]
+    [showGoldToast, cancelPendingOpenAlbum]
   )
 
   const scrollToPhotoAlbum = useCallback(
@@ -321,10 +429,18 @@ export default function Gallery() {
   const scrollBackToPhotoShelf = useCallback(() => {
     window.dispatchEvent(
       new CustomEvent('om-bookshelf-return', {
-        detail: { shelfId: 'photo-bookshelf', index: selectedPhotoCatIdx },
+        detail: { shelfId: 'photo-bookshelf', index: selectedPhotoCatIdx >= 0 ? selectedPhotoCatIdx : safePhotoCatIdx },
       })
     )
-  }, [selectedPhotoCatIdx])
+  }, [selectedPhotoCatIdx, safePhotoCatIdx])
+
+  // Close photo lightbox if active photo is removed (e.g. from another tab)
+  useEffect(() => {
+    if (lightboxPhoto && !filteredPhotos.some((p) => p.id === lightboxPhoto.id)) {
+      setLightboxPhoto(null)
+      setLightboxZoomed(false)
+    }
+  }, [lightboxPhoto, filteredPhotos])
 
   // Lightbox navigation (prev / next / zoom / keyboard / swipe)
   const activePhotoIdx = lightboxPhoto
@@ -349,11 +465,17 @@ export default function Gallery() {
     if (!lightboxPhoto) return
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
         setLightboxPhoto(null)
         setLightboxZoomed(false)
       } else if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        e.stopPropagation()
         goPrevPhoto()
       } else if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        e.stopPropagation()
         goNextPhoto()
       }
     }
@@ -394,10 +516,17 @@ export default function Gallery() {
   }, [isAllVideos, videoCategories, selectedVideoCategoryId])
 
   const selectedVideoCatIdx = useMemo(() => {
-    if (!activeCategory) return safeVideoCatIdx
-    const idx = videoCategories.findIndex((c) => String(c.id) === String(activeCategory.id))
-    return idx >= 0 ? idx : safeVideoCatIdx
-  }, [videoCategories, activeCategory, safeVideoCatIdx])
+    if (!activeCategory) return -1
+    return videoCategories.findIndex((c) => String(c.id) === String(activeCategory.id))
+  }, [videoCategories, activeCategory])
+
+  // Reset stale video category ID if it was deleted in another tab
+  useEffect(() => {
+    if (!isAllVideos && !activeCategory) {
+      selectedVideoCategoryRef.current = 'all'
+      setSelectedVideoCategoryId('all')
+    }
+  }, [isAllVideos, activeCategory])
 
   // Preload first 6 thumbnails of a video category on book open or hover
   const preloadVideoCategory = useCallback(
@@ -447,6 +576,14 @@ export default function Gallery() {
     () => paginatedVideos.filter((v) => isVideoReel(v)),
     [paginatedVideos, isVideoReel]
   )
+  const totalDemoCount = useMemo(
+    () => filteredVideos.filter((v) => !isVideoReel(v)).length,
+    [filteredVideos, isVideoReel]
+  )
+  const totalReelCount = useMemo(
+    () => filteredVideos.filter((v) => isVideoReel(v)).length,
+    [filteredVideos, isVideoReel]
+  )
 
   // Clicking a chip changes only selectedVideoCategoryId and the list (no scroll, no shelf move)
   const handleSelectVideoCategory = useCallback((_idx, categoryId) => {
@@ -478,10 +615,17 @@ export default function Gallery() {
   const scrollBackToShelf = useCallback(() => {
     window.dispatchEvent(
       new CustomEvent('om-bookshelf-return', {
-        detail: { shelfId: 'video-bookshelf', index: selectedVideoCatIdx },
+        detail: { shelfId: 'video-bookshelf', index: selectedVideoCatIdx >= 0 ? selectedVideoCatIdx : safeVideoCatIdx },
       })
     )
-  }, [selectedVideoCatIdx])
+  }, [selectedVideoCatIdx, safeVideoCatIdx])
+
+  // Close video modal if active video is removed (e.g. from another tab)
+  useEffect(() => {
+    if (activeVideo && !filteredVideos.some((v) => v.id === activeVideo.id)) {
+      setActiveVideo(null)
+    }
+  }, [activeVideo, filteredVideos])
 
   // Video modal navigation (prev / next within current category)
   const activeVideoIdx = activeVideo
@@ -504,10 +648,16 @@ export default function Gallery() {
     if (!activeVideo) return
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
         setActiveVideo(null)
       } else if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        e.stopPropagation()
         goPrevVideo()
       } else if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        e.stopPropagation()
         goNextVideo()
       }
     }
@@ -521,6 +671,7 @@ export default function Gallery() {
         {/* Header with Title & Department Switcher */}
         <div className="relative z-10 text-center mb-12">
           <SectionHeading
+            as="h1"
             title="Portfolio & Productions"
             subtitle="Explore our finest photography collections and high-definition cinematic films & vertical reels."
           />
@@ -645,6 +796,7 @@ export default function Gallery() {
                       <button
                         type="button"
                         onClick={() => {
+                          selectedPhotoCategoryRef.current = 'all'
                           setSelectedPhotoCategoryId('all')
                           setVisiblePhotoCount(BATCH_SIZE)
                         }}
@@ -680,6 +832,7 @@ export default function Gallery() {
                   <button
                     type="button"
                     onClick={() => {
+                      selectedPhotoCategoryRef.current = 'all'
                       setSelectedPhotoCategoryId('all')
                       setVisiblePhotoCount(BATCH_SIZE)
                     }}
@@ -908,6 +1061,7 @@ export default function Gallery() {
                       <button
                         type="button"
                         onClick={() => {
+                          selectedVideoCategoryRef.current = 'all'
                           setSelectedVideoCategoryId('all')
                           setVisibleVideoCount(BATCH_SIZE)
                         }}
@@ -943,6 +1097,7 @@ export default function Gallery() {
                   <button
                     type="button"
                     onClick={() => {
+                      selectedVideoCategoryRef.current = 'all'
                       setSelectedVideoCategoryId('all')
                       setVisibleVideoCount(BATCH_SIZE)
                     }}
@@ -1025,7 +1180,7 @@ export default function Gallery() {
                             Demo Videos
                           </h4>
                           <span style={{ color: '#D4AF37' }} className="text-xs sm:text-sm font-['Poppins'] font-medium">
-                            {getVideoCountLabel(demoVideos.length)}
+                            {getVideoCountLabel(totalDemoCount)}
                           </span>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
@@ -1115,7 +1270,7 @@ export default function Gallery() {
                             Reels
                           </h4>
                           <span style={{ color: '#D4AF37' }} className="text-xs sm:text-sm font-['Poppins'] font-medium">
-                            {getVideoCountLabel(reelVideos.length)}
+                            {getVideoCountLabel(totalReelCount)}
                           </span>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
@@ -1294,6 +1449,10 @@ export default function Gallery() {
         <AnimatePresence>
           {lightboxPhoto && (
             <motion.div
+              ref={photoDialogRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label={lightboxPhoto.alt || 'Photo lightbox'}
               initial={{ opacity: 0 }}
               animate={{ opacity: 1, transition: { duration: 0.16 } }}
               exit={{ opacity: 0, transition: { duration: 0.12 } }}
@@ -1304,7 +1463,7 @@ export default function Gallery() {
                 setLightboxZoomed(false)
               }}
               onTouchStart={(e) => {
-                if (lightboxZoomed) {
+                if (lightboxZoomed || e.target?.closest?.('button, a')) {
                   lightboxTouchStateRef.current = null
                   return
                 }
@@ -1354,6 +1513,7 @@ export default function Gallery() {
                   {lightboxZoomed ? <ZoomOut size={22} /> : <ZoomIn size={22} />}
                 </button>
                 <button
+                  ref={photoCloseBtnRef}
                   type="button"
                   onClick={() => {
                     setLightboxPhoto(null)
@@ -1411,25 +1571,28 @@ export default function Gallery() {
 
               <div
                 style={{ backgroundColor: '#242424', borderColor: 'rgba(212, 175, 55, 0.3)' }}
-                className="max-w-5xl w-full max-h-[88vh] relative rounded-2xl overflow-hidden border shadow-2xl"
+                className="max-w-5xl w-full max-h-[88vh] flex flex-col relative rounded-2xl overflow-hidden border shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div
                   style={{ backgroundColor: '#101010' }}
-                  className={`w-full max-h-[74vh] flex items-center justify-center ${lightboxZoomed ? 'overflow-auto' : 'overflow-hidden'
+                  className={`w-full flex-1 min-h-0 ${lightboxZoomed ? 'overflow-auto block' : 'overflow-hidden flex items-center justify-center'
                     }`}
                 >
                   <img
                     src={toWebPThumb(lightboxPhoto.url, 1600)}
                     alt={lightboxPhoto.alt}
                     onClick={() => setLightboxZoomed((z) => !z)}
-                    style={{
-                      transform: lightboxZoomed ? 'scale(1.85)' : 'scale(1)',
-                      transformOrigin: 'center center',
-                      transition: 'transform 0.3s ease',
-                    }}
-                    className={`w-auto max-w-full max-h-[74vh] object-contain ${lightboxZoomed ? 'cursor-zoom-out' : 'cursor-zoom-in'
-                      }`}
+                    style={
+                      lightboxZoomed
+                        ? { width: '185%', maxWidth: 'none', maxHeight: 'none', display: 'block', margin: '0 auto' }
+                        : { transition: 'width 0.2s ease' }
+                    }
+                    className={
+                      lightboxZoomed
+                        ? 'h-auto cursor-zoom-out'
+                        : 'w-auto max-w-full max-h-[72vh] object-contain cursor-zoom-in'
+                    }
                   />
                 </div>
                 <div
@@ -1478,9 +1641,13 @@ export default function Gallery() {
       {typeof document !== 'undefined' && createPortal(
         <AnimatePresence>
           {activeVideo && (() => {
-            const ytId = extractYouTubeId(activeVideo.youtubeId || activeVideo.videoUrl)
+            const ytId = extractYouTubeId(activeVideo.youtubeId) || extractYouTubeId(activeVideo.videoUrl)
             return (
               <motion.div
+                ref={videoDialogRef}
+                role="dialog"
+                aria-modal="true"
+                aria-label={activeVideo.title || 'Video player'}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1, transition: { duration: 0.16 } }}
                 exit={{ opacity: 0, transition: { duration: 0.12 } }}
@@ -1490,6 +1657,7 @@ export default function Gallery() {
               >
                 {/* Close button */}
                 <button
+                  ref={videoCloseBtnRef}
                   type="button"
                   onClick={() => setActiveVideo(null)}
                   style={{
@@ -1546,9 +1714,9 @@ export default function Gallery() {
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div
-                    className={`relative bg-[#101010] rounded-2xl overflow-hidden border border-[#D4AF37]/50 shadow-2xl w-full ${activeVideo.isReel
-                      ? 'max-w-[340px] sm:max-w-[380px] aspect-[9/16] max-h-[80vh]'
-                      : 'max-w-4xl aspect-video'
+                    className={`relative bg-[#101010] rounded-2xl overflow-hidden border border-[#D4AF37]/50 shadow-2xl ${activeVideo.isReel
+                      ? 'h-[80vh] max-h-[80vh] w-auto max-w-[min(380px,90vw)] aspect-[9/16]'
+                      : 'w-full max-w-4xl max-h-[78vh] aspect-video'
                       }`}
                   >
                     {ytId ? (
@@ -1557,6 +1725,7 @@ export default function Gallery() {
                         title={activeVideo.title}
                         src={`https://www.youtube-nocookie.com/embed/${ytId}?rel=0&autoplay=1`}
                         className="w-full h-full border-0"
+                        referrerPolicy="strict-origin-when-cross-origin"
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                         allowFullScreen
                       />

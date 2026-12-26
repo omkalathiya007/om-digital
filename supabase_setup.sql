@@ -75,8 +75,35 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 
 -- ==============================================================================
+-- ADMIN ROLE HELPER (used by RLS policies and frontend supabase.rpc('is_admin'))
+-- After creating your admin user in Supabase Auth, run:
+--   INSERT INTO public.admin_users (user_id) VALUES ('<YOUR_AUTH_USER_UUID>');
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.admin_users (
+  user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+ALTER TABLE public.admin_users ENABLE ROW LEVEL SECURITY;
+
+CREATE OR REPLACE FUNCTION public.is_admin()
+RETURNS BOOLEAN
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public
+STABLE
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.admin_users WHERE user_id = auth.uid()
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.is_admin() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.is_admin() TO authenticated, anon;
+
+-- ==============================================================================
 -- ROW LEVEL SECURITY (RLS) POLICIES
--- Anyone can READ public data, but ONLY authenticated admin can INSERT/UPDATE/DELETE
+-- Anyone can READ public data, but ONLY verified admins can INSERT/UPDATE/DELETE
 -- ==============================================================================
 
 -- Enable RLS on all tables
@@ -89,27 +116,27 @@ ALTER TABLE settings ENABLE ROW LEVEL SECURITY;
 
 -- 1. Categories Policies
 CREATE POLICY "Public can view categories" ON categories FOR SELECT USING (true);
-CREATE POLICY "Admin can modify categories" ON categories FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Admin can modify categories" ON categories FOR ALL TO authenticated USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- 2. Photos Policies
 CREATE POLICY "Public can view photos" ON photos FOR SELECT USING (true);
-CREATE POLICY "Admin can modify photos" ON photos FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Admin can modify photos" ON photos FOR ALL TO authenticated USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- 3. Videos Policies
 CREATE POLICY "Public can view videos" ON videos FOR SELECT USING (true);
-CREATE POLICY "Admin can modify videos" ON videos FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Admin can modify videos" ON videos FOR ALL TO authenticated USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- 4. Cards Policies
 CREATE POLICY "Public can view cards" ON cards FOR SELECT USING (true);
-CREATE POLICY "Admin can modify cards" ON cards FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Admin can modify cards" ON cards FOR ALL TO authenticated USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- 5. Reviews Policies
 CREATE POLICY "Public can view reviews" ON reviews FOR SELECT USING (true);
-CREATE POLICY "Admin can modify reviews" ON reviews FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Admin can modify reviews" ON reviews FOR ALL TO authenticated USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- 6. Settings Policies
 CREATE POLICY "Public can view settings" ON settings FOR SELECT USING (true);
-CREATE POLICY "Admin can modify settings" ON settings FOR ALL TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Admin can modify settings" ON settings FOR ALL TO authenticated USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- ==============================================================================
 -- STORAGE BUCKETS SETUP
@@ -127,10 +154,10 @@ CREATE POLICY "Public read storage photos" ON storage.objects FOR SELECT USING (
 CREATE POLICY "Public read storage videos" ON storage.objects FOR SELECT USING (bucket_id = 'videos');
 CREATE POLICY "Public read storage cards" ON storage.objects FOR SELECT USING (bucket_id = 'cards');
 
--- Authenticated admins can upload, edit, or delete files
-CREATE POLICY "Admin manage storage photos" ON storage.objects FOR ALL TO authenticated USING (bucket_id = 'photos') WITH CHECK (bucket_id = 'photos');
-CREATE POLICY "Admin manage storage videos" ON storage.objects FOR ALL TO authenticated USING (bucket_id = 'videos') WITH CHECK (bucket_id = 'videos');
-CREATE POLICY "Admin manage storage cards" ON storage.objects FOR ALL TO authenticated USING (bucket_id = 'cards') WITH CHECK (bucket_id = 'cards');
+-- Verified admins can upload, edit, or delete files
+CREATE POLICY "Admin manage storage photos" ON storage.objects FOR ALL TO authenticated USING (bucket_id = 'photos' AND public.is_admin()) WITH CHECK (bucket_id = 'photos' AND public.is_admin());
+CREATE POLICY "Admin manage storage videos" ON storage.objects FOR ALL TO authenticated USING (bucket_id = 'videos' AND public.is_admin()) WITH CHECK (bucket_id = 'videos' AND public.is_admin());
+CREATE POLICY "Admin manage storage cards" ON storage.objects FOR ALL TO authenticated USING (bucket_id = 'cards' AND public.is_admin()) WITH CHECK (bucket_id = 'cards' AND public.is_admin());
 
 -- ==============================================================================
 -- SEED SAMPLE DATA

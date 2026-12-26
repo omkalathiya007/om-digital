@@ -1,6 +1,7 @@
 // src/App.jsx — Root component: Background3D canvas + Lenis smooth scroll + Routes
 import React, { Suspense, lazy } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
+import { MotionConfig } from 'framer-motion'
 import Navbar from './components/Navbar'
 import WhatsAppButton from './components/WhatsAppButton'
 import LoadingSpinner from './components/LoadingSpinner'
@@ -28,7 +29,8 @@ function ProtectedRoute({ children }) {
 
 export default function App() {
   return (
-    <StartupProvider>
+    <MotionConfig reducedMotion="user">
+      <StartupProvider>
       <SmoothScroll>
         <MouseSpotlight />
       {/*
@@ -72,6 +74,7 @@ export default function App() {
         <Route path="*" element={<WhatsAppButton />} />
       </Routes>
       </SmoothScroll>
-    </StartupProvider>
+      </StartupProvider>
+    </MotionConfig>
   )
 }

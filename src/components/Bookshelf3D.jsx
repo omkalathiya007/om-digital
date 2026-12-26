@@ -229,6 +229,7 @@ function MobileBookshelf3D({
   reducedMotion,
 }) {
   const count = items.length
+  const itemsKey = items.map((it) => it.id).join('|')
   const sectionRef = useRef(null)
   const pinRef = useRef(null)
   const stageRef = useRef(null)
@@ -247,10 +248,13 @@ function MobileBookshelf3D({
   const stRef = useRef(null)
   const activeFloatRef = useRef(0)
   const lastIdxRef = useRef(0)
+  const targetIdxRef = useRef(0)
   const settleTimerRef = useRef(null)
   const floatTweenRef = useRef(null)
   const scrollTweenRef = useRef(null)
   const moveCompleteTimerRef = useRef(null)
+  const returnTimerRef = useRef(null)
+  const lenisMovingRef = useRef(false)
   const moveIdRef = useRef(0)
   const isMovingToBookRef = useRef(false)
   const moveIgnoreCleanupRef = useRef(null)
@@ -258,6 +262,7 @@ function MobileBookshelf3D({
   const spinePointerRef = useRef(null)
   const spineTapTsRef = useRef(0)
   const draggingRef = useRef(false)
+  const syncingScrollRef = useRef(false)
   const lastSwipeTsRef = useRef(0)
   const lastActionTsRef = useRef(0)
   const touchStateRef = useRef(null)
@@ -316,6 +321,12 @@ function MobileBookshelf3D({
       floatTweenRef.current.kill()
       floatTweenRef.current = null
     }
+    if (lenisMovingRef.current) {
+      lenisMovingRef.current = false
+      if (typeof window !== 'undefined' && window.__omLenis && document.body.style.overflow !== 'hidden') {
+        window.__omLenis.scrollTo(window.scrollY, { immediate: true, force: true })
+      }
+    }
   }, [])
 
   const clearMoveInputIgnore = useCallback(() => {
@@ -358,6 +369,12 @@ function MobileBookshelf3D({
     if (scrollTweenRef.current) {
       scrollTweenRef.current.kill()
       scrollTweenRef.current = null
+    }
+    if (lenisMovingRef.current) {
+      lenisMovingRef.current = false
+      if (typeof window !== 'undefined' && window.__omLenis && document.body.style.overflow !== 'hidden') {
+        window.__omLenis.scrollTo(window.scrollY, { immediate: true, force: true })
+      }
     }
   }, [])
 
@@ -548,21 +565,30 @@ function MobileBookshelf3D({
           moveCompleteTimerRef.current = null
         }
         scrollTweenRef.current = null
+        lenisMovingRef.current = false
         isMovingToBookRef.current = false
+        clearMoveInputIgnore()
         applyPose(index)
         lastIdxRef.current = index
+        targetIdxRef.current = index
         if (counterRef.current) {
           counterRef.current.textContent = `${String(index + 1).padStart(2, '0')} / ${String(count).padStart(2, '0')}`
         }
         syncActiveIndex(index)
       }
 
+      targetIdxRef.current = index
       if (isPinned && target !== null) {
+        if (Math.abs(window.scrollY - target) < 2) {
+          finishMove(moveId)
+          return
+        }
         isMovingToBookRef.current = true
         ignoreMoveInputBriefly(300)
 
         const lenis = typeof window !== 'undefined' ? window.__omLenis : null
         if (lenis && typeof lenis.scrollTo === 'function') {
+          lenisMovingRef.current = true
           lenis.scrollTo(target, {
             duration,
             easing: (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2),
@@ -736,7 +762,7 @@ function MobileBookshelf3D({
       isMovingToBookRef.current = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [count, id, applyPose, clearSettle, killFloatTween, killScrollTween, clearMoveInputIgnore])
+  }, [count, itemsKey, id, applyPose, clearSettle, killFloatTween, killScrollTween, clearMoveInputIgnore])
 
   // Track visibility to toggle will-change: transform and pause dust particles off screen
   useEffect(() => {
@@ -771,9 +797,10 @@ function MobileBookshelf3D({
         scrub: true,
         anticipatePin: 0,
         onUpdate: (self) => {
-          if (draggingRef.current || getIsNavigating()) return
+          if (draggingRef.current || syncingScrollRef.current || getIsNavigating()) return
           killFloatTween()
           const targetFloat = Math.min(Math.max(self.progress, 0), 1) * (count - 1)
+          targetIdxRef.current = Math.round(targetFloat)
           applyPose(targetFloat)
 
           if (isMovingToBookRef.current) {
@@ -784,7 +811,7 @@ function MobileBookshelf3D({
           clearSettle()
           settleTimerRef.current = window.setTimeout(() => {
             settleTimerRef.current = null
-            if (!draggingRef.current && !getIsNavigating() && !isMovingToBookRef.current) {
+            if (!draggingRef.current && !syncingScrollRef.current && !getIsNavigating() && !isMovingToBookRef.current) {
               tweenFloatTo(Math.round(activeFloatRef.current), 0.25)
             }
           }, 150)
@@ -795,6 +822,17 @@ function MobileBookshelf3D({
           }
         },
       })
+      if (lastIdxRef.current > 0 && stRef.current) {
+        const initTarget = Math.max(
+          0,
+          Math.round(stRef.current.start + (stRef.current.end - stRef.current.start) * (lastIdxRef.current / (count - 1)))
+        )
+        syncingScrollRef.current = true
+        window.scrollTo({ top: initTarget, behavior: 'instant' })
+        window.requestAnimationFrame(() => {
+          syncingScrollRef.current = false
+        })
+      }
     }, sectionRef)
 
     return () => {
@@ -834,10 +872,20 @@ function MobileBookshelf3D({
       } else if (sectionRef.current) {
         scrollToElement(sectionRef.current, { offset: -72, immediate: true })
       }
-      window.setTimeout(() => setIsNavigating(false), 120)
+      if (returnTimerRef.current) window.clearTimeout(returnTimerRef.current)
+      returnTimerRef.current = window.setTimeout(() => {
+        returnTimerRef.current = null
+        setIsNavigating(false)
+      }, 120)
     }
     window.addEventListener('om-bookshelf-return', onReturnToShelf)
-    return () => window.removeEventListener('om-bookshelf-return', onReturnToShelf)
+    return () => {
+      window.removeEventListener('om-bookshelf-return', onReturnToShelf)
+      if (returnTimerRef.current) {
+        window.clearTimeout(returnTimerRef.current)
+        returnTimerRef.current = null
+      }
+    }
   }, [id, count, applyPose, syncActiveIndex, clearSettle, killFloatTween, killScrollTween, clearMoveInputIgnore])
 
   // Passive horizontal swipe on the shelf (attached to pinRef because stage/track have pointer-events:none)
@@ -910,7 +958,38 @@ function MobileBookshelf3D({
       } else {
         targetIdx = Math.round(activeFloatRef.current)
       }
-      openBook(targetIdx)
+      // Tween visuals forward from the dragged pose, then sync ScrollTrigger offset cleanly (no snap-back)
+      killFloatTween()
+      targetIdxRef.current = targetIdx
+      const syncScroll = () => {
+        const st = stRef.current
+        if (!st || count <= 1) return
+        const targetY = Math.max(0, Math.round(st.start + (st.end - st.start) * (targetIdx / (count - 1))))
+        if (Math.abs(window.scrollY - targetY) > 2) {
+          syncingScrollRef.current = true
+          window.scrollTo({ top: targetY, behavior: 'instant' })
+          window.requestAnimationFrame(() => {
+            syncingScrollRef.current = false
+          })
+        }
+      }
+      if (reducedMotion) {
+        applyPose(targetIdx)
+        syncScroll()
+        return
+      }
+      const proxy = { val: activeFloatRef.current }
+      floatTweenRef.current = gsap.to(proxy, {
+        val: targetIdx,
+        duration: 0.28,
+        ease: 'power2.out',
+        onUpdate: () => applyPose(proxy.val),
+        onComplete: () => {
+          floatTweenRef.current = null
+          applyPose(targetIdx)
+          syncScroll()
+        },
+      })
     }
 
     const onTouchCancel = () => {
@@ -930,7 +1009,7 @@ function MobileBookshelf3D({
       el.removeEventListener('touchend', onTouchEnd)
       el.removeEventListener('touchcancel', onTouchCancel)
     }
-  }, [count, applyPose, killFloatTween, killScrollTween, clearSettle, tweenFloatTo, openBook])
+  }, [count, reducedMotion, applyPose, killFloatTween, killScrollTween, clearSettle, tweenFloatTo])
 
   // Single delegated pointer handler: elementsFromPoint -> 6px spine rect -> 24px closest spine center
   const handleShelfPointerDown = useCallback((e) => {
@@ -1026,10 +1105,10 @@ function MobileBookshelf3D({
   const handleKeyDown = (e) => {
     if (e.key === 'ArrowRight') {
       e.preventDefault()
-      openBook(lastIdxRef.current + 1)
+      openBook(targetIdxRef.current + 1)
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault()
-      openBook(lastIdxRef.current - 1)
+      openBook(targetIdxRef.current - 1)
     } else if (e.key === 'Home') {
       e.preventDefault()
       openBook(0)
@@ -1057,9 +1136,6 @@ function MobileBookshelf3D({
       data-inview={isOnScreen ? 'true' : 'false'}
       data-mobile-bookshelf="true"
       onKeyDown={handleKeyDown}
-      onPointerDown={handleShelfPointerDown}
-      onPointerUp={handleShelfPointerUp}
-      onPointerCancel={handleShelfPointerCancel}
       aria-label={title}
       style={MOBILE_BS_VARS}
       className="relative z-10 w-full bg-transparent overflow-x-clip isolate focus:outline-none"
@@ -1705,6 +1781,10 @@ function DesktopBookshelf3D({
   const stRef = useRef(null)
   const activeFloatRef = useRef(0)
   const lastReportedIdxRef = useRef(0)
+  const targetIdxRef = useRef(0)
+  const lenisMovingRef = useRef(false)
+  const stageAtRestRef = useRef(true)
+  const entryTweenRef = useRef(null)
   const touchStateRef = useRef(null)
   const isMovingToBookRef = useRef(false)
   const scrollTweenRef = useRef(null)
@@ -1743,6 +1823,7 @@ function DesktopBookshelf3D({
   const [isTouch, setIsTouch] = useState(() => isTouchDevice())
 
   const count = items.length
+  const itemsKey = items.map((it) => it.id).join('|')
   const activeIndex = useMemo(() => {
     const raw = controlledIndex !== undefined ? controlledIndex : internalIndex
     if (count === 0) return 0
@@ -1947,20 +2028,39 @@ function DesktopBookshelf3D({
       }
     })
 
-    // Ensure shelf stage starts at full brightness and preserves current float pose on init
+    // Ensure shelf stage starts at full brightness and syncs initial open book (supports ?category=...)
+    const startIdx = Math.min(Math.max(activeIndexRef.current, 0), Math.max(count - 1, 0))
     gsap.set(shelfStageRef.current, { scale: 1, opacity: 1, y: 0 })
-    applyFloatPose(Math.min(Math.max(activeFloatRef.current, 0), Math.max(count - 1, 0)))
-  }, [count, reducedMotion, dims, applyFloatPose])
+    stageAtRestRef.current = true
+    applyFloatPose(startIdx)
+    lastReportedIdxRef.current = startIdx
+    targetIdxRef.current = startIdx
+  }, [count, itemsKey, reducedMotion, dims, applyFloatPose])
 
   // Play transform-only entry animation ONCE after loading screen is gone
   useEffect(() => {
     if (!entryRevealReady || reducedMotion || hasPlayedEntryRef.current || !shelfStageRef.current) return
     hasPlayedEntryRef.current = true
-    gsap.fromTo(
+    entryTweenRef.current = gsap.fromTo(
       shelfStageRef.current,
       { y: 40, scale: 0.95 },
-      { y: 0, scale: 1, duration: 0.65, ease: 'power3.out', clearProps: 'y,scale' }
+      {
+        y: 0,
+        scale: 1,
+        duration: 0.65,
+        ease: 'power3.out',
+        clearProps: 'y,scale',
+        onComplete: () => {
+          entryTweenRef.current = null
+        },
+      }
     )
+    return () => {
+      if (entryTweenRef.current) {
+        entryTweenRef.current.kill()
+        entryTweenRef.current = null
+      }
+    }
   }, [entryRevealReady, reducedMotion])
 
   // Create ScrollTrigger ONCE after fonts, critical images, and 2 rAFs (layoutReady)
@@ -2014,8 +2114,12 @@ function DesktopBookshelf3D({
           // Exit phase: after last book (bookPhase .. 1.0), scale to 0.9 & fade out
           if (shelfStageRef.current) {
             if (p <= bookPhase) {
-              gsap.set(shelfStageRef.current, { scale: 1, opacity: 1 })
+              if (!stageAtRestRef.current) {
+                stageAtRestRef.current = true
+                gsap.set(shelfStageRef.current, { scale: 1, opacity: 1 })
+              }
             } else {
+              stageAtRestRef.current = false
               const exitT = Math.min(Math.max((p - bookPhase) / (1 - bookPhase), 0), 1)
               gsap.set(shelfStageRef.current, {
                 scale: lerp(1, 0.9, exitT),
@@ -2124,6 +2228,12 @@ function DesktopBookshelf3D({
       floatTweenRef.current.kill()
       floatTweenRef.current = null
     }
+    if (lenisMovingRef.current) {
+      lenisMovingRef.current = false
+      if (typeof window !== 'undefined' && window.__omLenis && document.body.style.overflow !== 'hidden') {
+        window.__omLenis.scrollTo(window.scrollY, { immediate: true, force: true })
+      }
+    }
   }, [])
 
   // One unified function for all spine clicks, taps, dots, arrows, and keyboard controls
@@ -2165,21 +2275,31 @@ function DesktopBookshelf3D({
           moveCompleteTimerRef.current = null
         }
         scrollTweenRef.current = null
+        lenisMovingRef.current = false
         isMovingToBookRef.current = false
+        clearMoveInputIgnore()
         if (shelfStageRef.current) {
+          stageAtRestRef.current = true
           gsap.set(shelfStageRef.current, { scale: 1, opacity: 1 })
         }
         applyFloatPose(index)
         lastReportedIdxRef.current = index
+        targetIdxRef.current = index
         setActive(index)
       }
 
+      targetIdxRef.current = index
       if (isPinned && target !== null) {
+        if (Math.abs(window.scrollY - target) < 2) {
+          finishMove(moveId)
+          return
+        }
         isMovingToBookRef.current = true
         ignoreMoveInputBriefly(300)
 
         const lenis = typeof window !== 'undefined' ? window.__omLenis : null
         if (lenis && typeof lenis.scrollTo === 'function') {
+          lenisMovingRef.current = true
           lenis.scrollTo(target, {
             duration,
             easing: (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2),
@@ -2258,6 +2378,8 @@ function DesktopBookshelf3D({
 
   // Listen for "Back to shelf" requests so we return instantly to the exact open book
   useEffect(() => {
+    const timers = []
+    const rafs = []
     const onReturnToShelf = (e) => {
       const targetId = e?.detail?.shelfId
       if (targetId && targetId !== id) return
@@ -2276,9 +2398,11 @@ function DesktopBookshelf3D({
       ignoreScrollInputFor(400)
 
       if (shelfStageRef.current) {
+        stageAtRestRef.current = true
         gsap.set(shelfStageRef.current, { scale: 1, opacity: 1 })
       }
       applyFloatPose(clamped)
+      targetIdxRef.current = clamped
       setActive(clamped)
 
       const st = stRef.current
@@ -2301,25 +2425,33 @@ function DesktopBookshelf3D({
           }
           applyFloatPose(clamped)
         }
-        window.requestAnimationFrame(reassert)
-        window.setTimeout(reassert, 60)
-        window.setTimeout(reassert, 180)
+        rafs.push(window.requestAnimationFrame(reassert))
+        timers.push(window.setTimeout(reassert, 60))
+        timers.push(window.setTimeout(reassert, 180))
       } else if (sectionRef.current) {
         scrollToElement(sectionRef.current, { offset: -80, immediate: true })
       }
 
-      window.requestAnimationFrame(() => {
+      rafs.push(
         window.requestAnimationFrame(() => {
-          if (window.__omLenis) {
-            window.__omLenis.start()
-          }
-          isNavigatingToAlbumRef.current = false
-          setIsNavigating(false)
+          rafs.push(
+            window.requestAnimationFrame(() => {
+              if (window.__omLenis && document.body.style.overflow !== 'hidden') {
+                window.__omLenis.start()
+              }
+              isNavigatingToAlbumRef.current = false
+              setIsNavigating(false)
+            })
+          )
         })
-      })
+      )
     }
     window.addEventListener('om-bookshelf-return', onReturnToShelf)
-    return () => window.removeEventListener('om-bookshelf-return', onReturnToShelf)
+    return () => {
+      window.removeEventListener('om-bookshelf-return', onReturnToShelf)
+      timers.forEach((t) => window.clearTimeout(t))
+      rafs.forEach((r) => window.cancelAnimationFrame(r))
+    }
   }, [id, count, isMobile, activeIndex, applyFloatPose, setActive, killScrollTween, clearMoveInputIgnore])
 
   // Single delegated pointer handler: elementsFromPoint -> 6px spine rect -> 24px closest spine center
@@ -2412,10 +2544,10 @@ function DesktopBookshelf3D({
   const handleKeyDown = (e) => {
     if (e.key === 'ArrowRight') {
       e.preventDefault()
-      openBook(Math.round(activeFloatRef.current) + 1)
+      openBook(targetIdxRef.current + 1)
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault()
-      openBook(Math.round(activeFloatRef.current) - 1)
+      openBook(targetIdxRef.current - 1)
     } else if (e.key === 'Home') {
       e.preventDefault()
       openBook(0)
@@ -2498,6 +2630,8 @@ function DesktopBookshelf3D({
     return (
       <section
         id={id}
+        ref={sectionRef}
+        aria-label={title}
         tabIndex={0}
         onKeyDown={(e) => {
           if (e.key === 'ArrowRight') {
@@ -2894,7 +3028,7 @@ function DesktopBookshelf3D({
                           <img
                             src={cover}
                             alt={item.label}
-                            loading="lazy"
+                            loading={idx === 0 ? 'eager' : 'lazy'}
                             width={dims.openW}
                             height={dims.height}
                             className="absolute inset-0 w-full h-full object-cover pointer-events-none transition-transform duration-700 group-hover:scale-105"
@@ -3108,6 +3242,7 @@ function DesktopBookshelf3D({
                             pointerDownRef.current = {
                               x: e.clientX,
                               y: e.clientY,
+                              pointerId: e.pointerId,
                               categoryId: item.id,
                               idx,
                             }
@@ -3119,7 +3254,7 @@ function DesktopBookshelf3D({
                             e.stopPropagation()
                             const down = pointerDownRef.current
                             pointerDownRef.current = null
-                            if (!down) return
+                            if (!down || down.pointerId !== e.pointerId || down.categoryId !== item.id) return
                             const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y)
                             const rect = e.currentTarget.getBoundingClientRect()
                             const inside =
@@ -3182,6 +3317,7 @@ function DesktopBookshelf3D({
                           pointerDownRef.current = {
                             x: e.clientX,
                             y: e.clientY,
+                            pointerId: e.pointerId,
                             categoryId: item.id,
                             idx,
                           }
@@ -3193,7 +3329,7 @@ function DesktopBookshelf3D({
                           e.stopPropagation()
                           const down = pointerDownRef.current
                           pointerDownRef.current = null
-                          if (!down) return
+                          if (!down || down.pointerId !== e.pointerId || down.categoryId !== item.id) return
                           const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y)
                           const rect = e.currentTarget.getBoundingClientRect()
                           const inside =

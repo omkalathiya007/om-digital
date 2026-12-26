@@ -27,7 +27,7 @@ export default function AdminLogin() {
 
       const { data, error } = await supabase.auth.signInWithPassword({
         email: email.trim(),
-        password: password.trim(),
+        password,
       })
 
       if (error) {
@@ -36,8 +36,21 @@ export default function AdminLogin() {
 
       if (data?.user) {
         const { data: isAdmin, error: adminErr } = await supabase.rpc('is_admin')
-        if (adminErr || !isAdmin) {
-          await supabase.auth.signOut()
+        if (adminErr) {
+          try {
+            await supabase.auth.signOut()
+          } catch {
+            // ignore signOut failure while denying access
+          }
+          setErrorMsg('Unable to verify admin authorization. Ensure the is_admin() RPC is deployed in Supabase.')
+          return
+        }
+        if (isAdmin !== true) {
+          try {
+            await supabase.auth.signOut()
+          } catch {
+            // ignore signOut failure while denying access
+          }
           setErrorMsg('Access denied: this account is not authorized as an admin.')
           return
         }

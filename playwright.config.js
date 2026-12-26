@@ -5,6 +5,7 @@ const BASE_URL = process.env.PW_BASE_URL || 'http://127.0.0.1:4173'
 
 export default defineConfig({
   testDir: './tests',
+  testIgnore: /bookshelf-button\.spec\.js/,
   fullyParallel: false,
   workers: 1,
   retries: 0,

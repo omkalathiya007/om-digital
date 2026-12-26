@@ -4,7 +4,7 @@
 //   2. Visual keyframe screenshots (settled, mid-turn, video dept) for frame-by-frame inspection
 //   3. Click reliability (first, middle, last books, both departments, mouse, keyboard, touch, mid-motion)
 //   4. Viewports: 390px, 768px, 1280px, 1920px, zero console errors
-import { chromium } from 'file:///D:/College%20Work/My%20Project/main%20code/om-digital/node_modules/@playwright/test/index.mjs'
+import { chromium } from '@playwright/test'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -74,7 +74,7 @@ async function runGeometrySample(page, shelfSelector, durationMs = 10000, isMobi
 
       // Walk ancestor chain between perspective container and button for flattening rules
       const flatIssues = []
-      const stage = shelf.querySelector('[style*="perspective"]')
+      const stage = shelf.querySelector('.bs-mobile-stage, [style*="perspective"]')
       buttons.forEach((btn, idx) => {
         if (!btn) return
         let node = btn.parentElement
@@ -291,17 +291,32 @@ async function testClicksOnShelf(page, shelfSelector, gridSelector, isMobile) {
   return results
 }
 
+async function waitForServer(url, timeoutMs = 15000) {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(url)
+      if (res.ok) return
+    } catch {
+      // retry until preview server listens
+    }
+    await new Promise((r) => setTimeout(r, 200))
+  }
+  throw new Error(`Preview server did not respond at ${url} within ${timeoutMs}ms`)
+}
+
 const srv = spawn(
   'node',
   ['./node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1', '--port', '4176', '--strictPort'],
   { stdio: 'ignore' }
 )
-await new Promise((r) => setTimeout(r, 1500))
 
 const report = []
+let browser = null
 
 try {
-  const browser = await chromium.launch()
+  await waitForServer('http://127.0.0.1:4176/gallery')
+  browser = await chromium.launch()
 
   for (const vp of VIEWPORTS) {
     const context = await browser.newContext({
@@ -405,9 +420,8 @@ try {
 
     await context.close()
   }
-
-  await browser.close()
 } finally {
+  if (browser) await browser.close()
   srv.kill()
 }
 

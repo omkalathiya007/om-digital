@@ -19,8 +19,10 @@ export function startDevButtonAudit() {
   const warned = new Set()
 
   const scan = () => {
+    if (document.hidden) return
     const loader = document.querySelector('[role="status"][aria-label="Loading OM DIGITAL"]')
     if (loader && getComputedStyle(loader).pointerEvents !== 'none') return
+    if (document.querySelector('.lightbox-overlay')) return
 
     const controls = document.querySelectorAll('button, a[href], [role="button"]')
     const vw = window.innerWidth

@@ -27,9 +27,20 @@ export default function Navbar() {
   const backdropRef = useRef(null)
   const restoreFocusRef = useRef(false)
   const savedScrollYRef = useRef(0)
+  const openedAtRouteRef = useRef(null)
+  const routeKeyRef = useRef(routeKey)
+
+  useEffect(() => {
+    routeKeyRef.current = routeKey
+    if (openedAtRouteRef.current !== null && openedAtRouteRef.current !== routeKey) {
+      openedAtRouteRef.current = null
+      setOpenRouteKey(null)
+    }
+  }, [routeKey])
 
   const closeMenu = useCallback((restoreFocus = false) => {
     restoreFocusRef.current = restoreFocus
+    openedAtRouteRef.current = null
     setOpenRouteKey(null)
   }, [])
 
@@ -66,6 +77,8 @@ export default function Navbar() {
     const header = headerRef.current
     const toggleBtn = toggleBtnRef.current
 
+    const activeRouteAtLock = routeKey
+    openedAtRouteRef.current = activeRouteAtLock
     savedScrollYRef.current = window.scrollY
     const prevBodyOverflow = body.style.overflow
     const prevHtmlOverflow = html.style.overflow
@@ -149,8 +162,8 @@ export default function Navbar() {
       body.style.paddingRight = prevBodyPaddingRight
       if (header) header.style.paddingRight = prevHeaderPaddingRight
 
-      // Restore exact scroll position if the browser nudged it while locked
-      if (Math.abs(window.scrollY - savedScrollYRef.current) > 1) {
+      // Restore exact scroll position only when closing on the same route (never yank a newly navigated page)
+      if (routeKeyRef.current === activeRouteAtLock && Math.abs(window.scrollY - savedScrollYRef.current) > 1) {
         window.scrollTo({ top: savedScrollYRef.current, behavior: 'instant' })
       }
       if (window.__omLenis && document.body.style.overflow !== 'hidden') {
@@ -162,7 +175,7 @@ export default function Navbar() {
         toggleBtn?.focus()
       }
     }
-  }, [menuOpen, closeMenu])
+  }, [menuOpen, closeMenu, routeKey])
 
   // Single Book Now URL shared by desktop & mobile buttons
   const bookUrl = buildWhatsAppUrl(
@@ -182,9 +195,8 @@ export default function Navbar() {
             : 'transparent',
         borderBottomColor: menuOpen || scrolled ? 'var(--border)' : 'transparent',
       }}
-      className={`fixed top-0 left-0 right-0 w-full z-50 border-b transition-[background-color,border-color] duration-300 ${
-        scrolled && !menuOpen ? 'backdrop-blur-sm md:backdrop-blur-md' : ''
-      }`}
+      className={`fixed top-0 left-0 right-0 w-full z-50 border-b transition-[background-color,border-color] duration-300 ${scrolled && !menuOpen ? 'backdrop-blur-sm md:backdrop-blur-md' : ''
+        }`}
     >
       <nav className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 md:h-auto md:py-4 flex items-center justify-between gap-2">
 
@@ -207,8 +219,8 @@ export default function Navbar() {
               <Link
                 to={path}
                 className={`font-['Poppins'] text-base font-medium tracking-wide transition-colors ${location.pathname === path
-                    ? 'text-[#F5E09D]'
-                    : 'text-[#F5F1E8]/80 hover:text-[#F5E09D]'
+                  ? 'text-[#F5E09D]'
+                  : 'text-[#F5F1E8]/80 hover:text-[#F5E09D]'
                   }`}
               >
                 {label}

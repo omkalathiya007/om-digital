@@ -22,7 +22,9 @@ export function getPhotoCategories() {
     const raw = window.localStorage.getItem(CATEGORIES_KEY)
     if (!raw) return DEFAULT_PHOTO_CATEGORIES
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_PHOTO_CATEGORIES
+    return Array.isArray(parsed)
+      ? parsed.filter((c) => c && typeof c === 'object' && typeof c.name === 'string')
+      : DEFAULT_PHOTO_CATEGORIES
   } catch {
     return DEFAULT_PHOTO_CATEGORIES
   }
@@ -45,7 +47,7 @@ export function getStoredPhotos() {
     const raw = window.localStorage.getItem(PHOTOS_KEY)
     if (!raw) return PHOTOS
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : PHOTOS
+    return Array.isArray(parsed) ? parsed.filter((p) => p && typeof p === 'object') : PHOTOS
   } catch {
     return PHOTOS
   }
@@ -63,26 +65,35 @@ export function saveStoredPhotos(photos) {
 }
 
 export function subscribePhotoStore(callback) {
-  if (typeof window === 'undefined') return () => {}
+  if (typeof window === 'undefined') return () => { }
   const handler = () => callback()
+  const storageHandler = (e) => {
+    if (e.key === null || e.key === CATEGORIES_KEY || e.key === PHOTOS_KEY) {
+      callback()
+    }
+  }
   window.addEventListener(STORE_EVENT, handler)
-  window.addEventListener('storage', handler)
+  window.addEventListener('storage', storageHandler)
   return () => {
     window.removeEventListener(STORE_EVENT, handler)
-    window.removeEventListener('storage', handler)
+    window.removeEventListener('storage', storageHandler)
   }
 }
 
 export function photoBelongsToCategory(photo, category) {
   if (!photo || !category) return false
-  return (photo.category || '').trim().toLowerCase() === (category.name || '').trim().toLowerCase()
+  if (category.id && photo.categoryId != null && String(photo.categoryId).trim() !== '') {
+    if (String(photo.categoryId) === String(category.id)) return true
+  }
+  return String(photo.category || '').trim().toLowerCase() === String(category.name || '').trim().toLowerCase()
 }
 
 export function getPhotoCategoryCover(category, photosInCategory) {
-  if (category?.coverUrl && category.coverUrl.trim()) {
+  if (typeof category?.coverUrl === 'string' && category.coverUrl.trim()) {
     return category.coverUrl.trim()
   }
-  const firstWithUrl = photosInCategory.find((p) => p.url && p.url.trim())
+  if (!Array.isArray(photosInCategory)) return ''
+  const firstWithUrl = photosInCategory.find((p) => typeof p?.url === 'string' && p.url.trim())
   return firstWithUrl ? firstWithUrl.url.trim() : ''
 }
 

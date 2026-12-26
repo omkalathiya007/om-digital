@@ -57,13 +57,18 @@ export default function Background3D() {
     }
   }, [])
 
-  let webglOk = false
-  try {
-    const c = document.createElement('canvas')
-    webglOk = !!(c.getContext('webgl') || c.getContext('experimental-webgl'))
-  } catch {
-    webglOk = false
-  }
+  const [webglOk, setWebglOk] = useState(() => {
+    if (typeof document === 'undefined') return false
+    try {
+      const c = document.createElement('canvas')
+      const gl = c.getContext('webgl') || c.getContext('experimental-webgl')
+      if (!gl) return false
+      gl.getExtension?.('WEBGL_lose_context')?.loseContext()
+      return true
+    } catch {
+      return false
+    }
+  })
 
   if (!webglOk) return <GradientFallback />
 
@@ -83,8 +88,21 @@ export default function Background3D() {
           dpr={isMobile ? 1 : [1, 1.5]}
           gl={{ antialias: !isMobile, alpha: true }}
           performance={{ min: 0.5 }}
+          onCreated={({ gl }) => {
+            const canvas = gl?.domElement
+            if (!canvas) return
+            canvas.addEventListener(
+              'webglcontextlost',
+              (e) => {
+                e.preventDefault()
+                setWebglOk(false)
+              },
+              { once: true }
+            )
+          }}
         >
           <Sparkles
+            key={isMobile ? 'sparkles-mobile' : 'sparkles-desktop'}
             count={isMobile ? 20 : 100}
             scale={[12, 8, 6]}
             size={2}

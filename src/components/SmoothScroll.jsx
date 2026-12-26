@@ -74,9 +74,9 @@ export default function SmoothScroll({ children }) {
       infinite: false,
     })
 
-    // Connect Lenis scroll events to GSAP ScrollTrigger
+    // Connect Lenis scroll events to GSAP ScrollTrigger without forcing scroll back to 0 on MQ toggles
     window.__omLenis = lenis
-    lenis.scrollTo(0, { immediate: true })
+    lenis.scrollTo(window.scrollY, { immediate: true, force: true })
     if (document.body.style.overflow === 'hidden') {
       lenis.stop()
     }
@@ -94,6 +94,7 @@ export default function SmoothScroll({ children }) {
         delete window.__omLenis
       }
       gsap.ticker.remove(updateTicker)
+      gsap.ticker.lagSmoothing(500, 33)
       lenis.destroy()
     }
   }, [disableSmoothScroll])

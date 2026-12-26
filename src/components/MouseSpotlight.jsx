@@ -91,16 +91,16 @@ export default function MouseSpotlight() {
         isAdminRoute ||
         Boolean(
           closest &&
-            closest('input, textarea, select, [contenteditable="true"], [data-admin-panel]')
+          closest('input, textarea, select, [contenteditable="true"], [data-admin-panel]')
         )
 
       const isDirectMedia =
         !isInputOrAdmin &&
         Boolean(
           closest &&
-            (closest('.lightbox-overlay img, .lightbox-overlay video') ||
-              ((target.tagName === 'IMG' || target.tagName === 'VIDEO') &&
-                !closest('a, button, .bookshelf-book, [data-book-cta], [data-book-play]')))
+          (closest('.lightbox-overlay img, .lightbox-overlay video') ||
+            ((target.tagName === 'IMG' || target.tagName === 'VIDEO') &&
+              !closest('a, button, [role="button"], .bookshelf-book, [data-book-cta], [data-book-play]')))
         )
 
       const isClickable =
@@ -201,7 +201,7 @@ export default function MouseSpotlight() {
         maxHeight: `${MAX_GLOW_SIZE}px`,
         borderRadius: '50%',
         pointerEvents: 'none',
-        zIndex: 9999,
+        zIndex: 45,
         willChange: 'transform',
         contain: 'layout style',
         transform: 'translate3d(-999px, -999px, 0)',

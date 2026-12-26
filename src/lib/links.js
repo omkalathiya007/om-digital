@@ -4,7 +4,7 @@ const FALLBACK_WHATSAPP = '919876543210'
 
 export function sanitizeWhatsAppNumber(raw) {
   const digits = String(raw || '').replace(/\D+/g, '')
-  return digits.length >= 10 ? digits : FALLBACK_WHATSAPP
+  return digits.length >= 10 && digits.length <= 15 ? digits : FALLBACK_WHATSAPP
 }
 
 export function buildWhatsAppUrl(rawNumber, message = '') {
@@ -17,9 +17,12 @@ export function buildTelUrl(phone) {
   const raw = String(phone || '').trim()
   const hasPlus = raw.startsWith('+')
   const digits = raw.replace(/\D+/g, '')
+  if (!digits) return ''
   return `tel:${hasPlus ? '+' : ''}${digits}`
 }
 
 export function buildMailtoUrl(email) {
-  return `mailto:${String(email || '').trim()}`
+  const cleaned = String(email || '').trim()
+  if (!cleaned || /[\s?&#\r\n]/.test(cleaned) || !cleaned.includes('@')) return ''
+  return `mailto:${cleaned}`
 }

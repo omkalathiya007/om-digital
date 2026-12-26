@@ -740,6 +740,7 @@ test('Audit Home page interactive elements', async ({ page }, testInfo) => {
     )
 
     expect(collector.pageErrors, 'Uncaught page errors on Home').toEqual([])
+    expect(collector.results.filter((r) => r.status === 'FAIL'), 'Failed Home button checks').toEqual([])
   } finally {
     collector.flush('home')
   }
@@ -1073,6 +1074,7 @@ test('Audit Gallery Photo & Video Departments', async ({ page }, testInfo) => {
     })
 
     expect(collector.pageErrors, 'Uncaught page errors on Gallery').toEqual([])
+    expect(collector.results.filter((r) => r.status === 'FAIL'), 'Failed Gallery button checks').toEqual([])
   } finally {
     collector.flush('gallery')
   }
@@ -1105,6 +1107,7 @@ test('Audit Bookshelf3D reduced-motion CTA', async ({ page }, testInfo) => {
       }
     )
     expect(collector.pageErrors, 'Runtime error in reduced-motion bookshelf').toEqual([])
+    expect(collector.results.filter((r) => r.status === 'FAIL'), 'Failed reduced-motion bookshelf checks').toEqual([])
   } finally {
     collector.flush('reduced-motion')
   }
@@ -1323,6 +1326,7 @@ test('Audit Admin Login & Dashboard (mocked auth)', async ({ page }, testInfo) =
     )
 
     expect(collector.pageErrors, 'Uncaught page errors on Admin').toEqual([])
+    expect(collector.results.filter((r) => r.status === 'FAIL'), 'Failed Admin button checks').toEqual([])
   } finally {
     collector.flush('admin')
   }
@@ -1348,6 +1352,7 @@ test('Audit routes & removed pages redirect cleanly', async ({ page }, testInfo)
       })
     }
     expect(collector.pageErrors).toEqual([])
+    expect(collector.results.filter((r) => r.status === 'FAIL'), 'Failed route redirect checks').toEqual([])
   } finally {
     collector.flush('routes')
   }

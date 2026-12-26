@@ -55,33 +55,39 @@ export default function Footer() {
               {settings.tagline}. Making your milestone moments timeless through master-crafted photography and cinematic videography.
             </p>
             <div className="flex gap-4 pt-2">
-              <a
-                href={settings.instagram}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="OM DIGITAL on Instagram"
-                className="w-11 h-11 rounded-full bg-[#161616] border border-[#F5E09D]/20 flex items-center justify-center text-[#A8A29A] hover:text-[#F5E09D] hover:border-[#F5E09D]/60 transition-colors"
-              >
-                <InstagramIcon size={20} />
-              </a>
-              <a
-                href={settings.facebook}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="OM DIGITAL on Facebook"
-                className="w-11 h-11 rounded-full bg-[#161616] border border-[#F5E09D]/20 flex items-center justify-center text-[#A8A29A] hover:text-[#F5E09D] hover:border-[#F5E09D]/60 transition-colors"
-              >
-                <FacebookIcon size={20} />
-              </a>
-              <a
-                href={settings.youtube}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="OM DIGITAL on YouTube"
-                className="w-11 h-11 rounded-full bg-[#161616] border border-[#F5E09D]/20 flex items-center justify-center text-[#A8A29A] hover:text-[#F5E09D] hover:border-[#F5E09D]/60 transition-colors"
-              >
-                <YoutubeIcon size={20} />
-              </a>
+              {settings.instagram && (
+                <a
+                  href={settings.instagram}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="OM DIGITAL on Instagram"
+                  className="w-11 h-11 rounded-full bg-[#161616] border border-[#F5E09D]/20 flex items-center justify-center text-[#A8A29A] hover:text-[#F5E09D] hover:border-[#F5E09D]/60 transition-colors"
+                >
+                  <InstagramIcon size={20} />
+                </a>
+              )}
+              {settings.facebook && (
+                <a
+                  href={settings.facebook}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="OM DIGITAL on Facebook"
+                  className="w-11 h-11 rounded-full bg-[#161616] border border-[#F5E09D]/20 flex items-center justify-center text-[#A8A29A] hover:text-[#F5E09D] hover:border-[#F5E09D]/60 transition-colors"
+                >
+                  <FacebookIcon size={20} />
+                </a>
+              )}
+              {settings.youtube && (
+                <a
+                  href={settings.youtube}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="OM DIGITAL on YouTube"
+                  className="w-11 h-11 rounded-full bg-[#161616] border border-[#F5E09D]/20 flex items-center justify-center text-[#A8A29A] hover:text-[#F5E09D] hover:border-[#F5E09D]/60 transition-colors"
+                >
+                  <YoutubeIcon size={20} />
+                </a>
+              )}
             </div>
           </div>
 
@@ -115,11 +121,11 @@ export default function Footer() {
               </li>
               <li className="flex items-center gap-3">
                 <Phone className="text-[#F5E09D] shrink-0" size={20} />
-                <a href={buildTelUrl(settings.phone)} className="inline-flex items-center min-h-[44px] sm:min-h-0 hover:text-[#F5E09D] transition-colors">{settings.phone}</a>
+                <a href={buildTelUrl(settings.phone) || undefined} className="inline-flex items-center min-h-[44px] sm:min-h-0 hover:text-[#F5E09D] transition-colors min-w-0 break-words">{settings.phone}</a>
               </li>
               <li className="flex items-center gap-3">
                 <Mail className="text-[#F5E09D] shrink-0" size={20} />
-                <a href={buildMailtoUrl(settings.email)} className="inline-flex items-center min-h-[44px] sm:min-h-0 hover:text-[#F5E09D] transition-colors">{settings.email}</a>
+                <a href={buildMailtoUrl(settings.email) || undefined} className="inline-flex items-center min-h-[44px] sm:min-h-0 hover:text-[#F5E09D] transition-colors min-w-0 break-all">{settings.email}</a>
               </li>
             </ul>
           </div>

@@ -6,6 +6,7 @@ export default function SectionHeading({
   title,
   subtitle,
   center = true,
+  as = 'h2',
   disableMotion = false,
   wrapperRef = null,
   titleRef = null,
@@ -13,9 +14,10 @@ export default function SectionHeading({
   dividerRef = null,
   className = '',
 }) {
+  const HeadingTag = as === 'h1' ? 'h1' : 'h2'
   const content = (
     <>
-      <h2
+      <HeadingTag
         ref={titleRef}
         style={{
           fontSize: 'clamp(2rem, 4vw, 3.5rem)',
@@ -24,12 +26,12 @@ export default function SectionHeading({
         className="font-['Playfair_Display'] font-bold gold-text mb-4 leading-tight"
       >
         {title}
-      </h2>
+      </HeadingTag>
       {subtitle && (
         <p
           ref={subtitleRef}
           style={{ willChange: disableMotion ? 'transform, opacity' : undefined }}
-          className="font-['Poppins'] text-base sm:text-lg max-w-2xl mx-auto text-[#A8A29A] leading-relaxed"
+          className={`font-['Poppins'] text-base sm:text-lg max-w-2xl ${center ? 'mx-auto' : ''} text-[#A8A29A] leading-relaxed`}
         >
           {subtitle}
         </p>

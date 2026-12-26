@@ -23,7 +23,9 @@ export function getVideoCategories() {
     const raw = window.localStorage.getItem(CATEGORIES_KEY)
     if (!raw) return DEFAULT_VIDEO_CATEGORIES
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_VIDEO_CATEGORIES
+    return Array.isArray(parsed)
+      ? parsed.filter((c) => c && typeof c === 'object' && typeof c.name === 'string')
+      : DEFAULT_VIDEO_CATEGORIES
   } catch {
     return DEFAULT_VIDEO_CATEGORIES
   }
@@ -46,7 +48,7 @@ export function getStoredVideos() {
     const raw = window.localStorage.getItem(VIDEOS_KEY)
     if (!raw) return VIDEOS
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : VIDEOS
+    return Array.isArray(parsed) ? parsed.filter((v) => v && typeof v === 'object') : VIDEOS
   } catch {
     return VIDEOS
   }
@@ -66,56 +68,86 @@ export function saveStoredVideos(videos) {
 export function subscribeVideoStore(callback) {
   if (typeof window === 'undefined') return () => { }
   const handler = () => callback()
+  const storageHandler = (e) => {
+    if (e.key === null || e.key === CATEGORIES_KEY || e.key === VIDEOS_KEY) {
+      callback()
+    }
+  }
   window.addEventListener(STORE_EVENT, handler)
-  window.addEventListener('storage', handler)
+  window.addEventListener('storage', storageHandler)
   return () => {
     window.removeEventListener(STORE_EVENT, handler)
-    window.removeEventListener('storage', handler)
+    window.removeEventListener('storage', storageHandler)
   }
 }
 
 export function videoBelongsToCategory(video, category) {
   if (!video || !category) return false
-  const vCat = (video.category || '').trim().toLowerCase()
-  const cName = (category.name || '').trim().toLowerCase()
-  const cMatch = (category.matchKey || '').trim().toLowerCase()
-  return vCat === cName || (cMatch && vCat === cMatch)
+  if (category.id && video.categoryId != null && String(video.categoryId).trim() !== '') {
+    if (String(video.categoryId) === String(category.id)) return true
+  }
+  const vCat = String(video.category || '').trim().toLowerCase()
+  const cName = String(category.name || '').trim().toLowerCase()
+  const cMatch = String(category.matchKey || '').trim().toLowerCase()
+  return vCat === cName || (Boolean(cMatch) && vCat === cMatch)
 }
 
 export function getCategoryCover(category, videosInCategory) {
-  if (category?.coverUrl && category.coverUrl.trim()) {
+  if (typeof category?.coverUrl === 'string' && category.coverUrl.trim()) {
     return category.coverUrl.trim()
   }
-  const firstWithThumb = videosInCategory.find((v) => v.thumb && v.thumb.trim())
+  if (!Array.isArray(videosInCategory)) return ''
+  const firstWithThumb = videosInCategory.find((v) => typeof v?.thumb === 'string' && v.thumb.trim())
   return firstWithThumb ? firstWithThumb.thumb.trim() : ''
 }
 
 export function toWebPThumb(url, width = 720) {
-  if (!url) return ''
-  if (url.includes('images.unsplash.com')) {
-    const clean = url.replace(/([?&])(w|fm|q)=[^&]*/g, '').replace(/[?&]$/, '')
-    const sep = clean.includes('?') ? '&' : '?'
-    return `${clean}${sep}w=${width}&fm=webp&q=75`
+  if (typeof url !== 'string' || !url) return ''
+  if (!url.includes('images.unsplash.com')) return url
+  try {
+    const parsed = new URL(url)
+    parsed.searchParams.set('w', String(width))
+    parsed.searchParams.set('fm', 'webp')
+    parsed.searchParams.set('q', '75')
+    return parsed.toString()
+  } catch {
+    return url
   }
-  return url
 }
 
-// Safely extract a YouTube video ID from either a raw ID or a full youtube/youtu.be URL.
+const YOUTUBE_HOSTS = new Set([
+  'youtu.be',
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'music.youtube.com',
+  'youtube-nocookie.com',
+  'www.youtube-nocookie.com',
+])
+
+const YOUTUBE_ID_RE = /^[a-zA-Z0-9_-]{11}$/
+
+// Safely extract a strictly validated 11-char YouTube video ID from a raw ID or YouTube URL.
 export function extractYouTubeId(input) {
   if (!input) return ''
   const trimmed = String(input).trim()
-  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed
+  if (YOUTUBE_ID_RE.test(trimmed)) return trimmed
   try {
     const url = new URL(trimmed)
-    if (url.hostname.includes('youtu.be')) {
-      return url.pathname.replace('/', '').slice(0, 11)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return ''
+    const host = url.hostname.toLowerCase()
+    if (!YOUTUBE_HOSTS.has(host)) return ''
+    if (host === 'youtu.be') {
+      const candidate = url.pathname.replace(/^\/+/, '').split('/')[0] || ''
+      return YOUTUBE_ID_RE.test(candidate) ? candidate : ''
     }
-    const v = url.searchParams.get('v')
-    if (v) return v.slice(0, 11)
+    const vParam = url.searchParams.get('v') || ''
+    if (YOUTUBE_ID_RE.test(vParam)) return vParam
     const parts = url.pathname.split('/').filter(Boolean)
-    const embedIdx = parts.findIndex((p) => p === 'embed' || p === 'shorts')
-    if (embedIdx !== -1 && parts[embedIdx + 1]) {
-      return parts[embedIdx + 1].slice(0, 11)
+    const segIdx = parts.findIndex((p) => p === 'embed' || p === 'shorts' || p === 'live')
+    if (segIdx !== -1 && parts[segIdx + 1]) {
+      const candidate = parts[segIdx + 1]
+      return YOUTUBE_ID_RE.test(candidate) ? candidate : ''
     }
   } catch {
     return ''

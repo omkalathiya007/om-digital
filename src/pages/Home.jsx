@@ -1,5 +1,5 @@
 // src/pages/Home.jsx — Homepage with Scroll-Driven 3D Canvas, Scroll Indicator, Staggered Services & Depth Photos
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { ArrowRight, Phone, MessageSquare, Mail, MapPin, CheckCircle, Send, Sparkles, AlertCircle, ExternalLink } from 'lucide-react'
@@ -8,7 +8,7 @@ import CoverflowCarousel from '../components/CoverflowCarousel'
 import CinematicServices from '../components/CinematicServices'
 import Footer from '../components/Footer'
 import { PHOTOS } from '../data/sampleData'
-import { buildWhatsAppUrl, buildTelUrl, buildMailtoUrl } from '../lib/links'
+import { buildWhatsAppUrl, buildTelUrl, buildMailtoUrl, sanitizeWhatsAppNumber } from '../lib/links'
 import { getBusinessSettings, subscribeBusinessSettings } from '../lib/settingsStore'
 import { isTouchDevice } from '../lib/scrollManager'
 
@@ -64,8 +64,10 @@ export default function Home() {
       return
     }
     const onWindowBlur = () => {
-      if (document.activeElement === mapIframeRef.current) {
-        resetMapInactivityTimer()
+      // Keep the map unlocked while the user is actively interacting inside the iframe
+      if (document.activeElement === mapIframeRef.current && mapTimerRef.current) {
+        window.clearTimeout(mapTimerRef.current)
+        mapTimerRef.current = null
       }
     }
     window.addEventListener('blur', onWindowBlur)
@@ -81,11 +83,11 @@ export default function Home() {
     }
   }, [])
 
-  const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-    settings.address || 'Mumbai, Maharashtra'
-  )}`
+  const mapQuery = encodeURIComponent(settings.address || 'Mumbai, Maharashtra')
+  const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${mapQuery}`
+  const mapEmbedUrl = `https://maps.google.com/maps?q=${mapQuery}&t=&z=13&ie=UTF8&iwloc=&output=embed`
 
-  const showcasePhotos = PHOTOS.slice(0, 5)
+  const showcasePhotos = useMemo(() => PHOTOS.slice(0, 5), [])
 
   const handleInputChange = (e) => {
     const { name, value } = e.target
@@ -123,8 +125,12 @@ export default function Home() {
     setLastWaUrl(waUrl)
 
     try {
-      const win = window.open(waUrl, '_blank', 'noopener,noreferrer')
-      if (!win) setPopupBlocked(true)
+      const win = window.open(waUrl, '_blank')
+      if (win) {
+        win.opener = null
+      } else {
+        setPopupBlocked(true)
+      }
       setFormSubmitted(true)
     } catch {
       setPopupBlocked(true)
@@ -237,7 +243,7 @@ export default function Home() {
                     <div className="min-w-0">
                       <p className="text-xs text-[#A8A29A]">WhatsApp Direct Chat</p>
                       <p className="text-[#F5F1E8] font-semibold group-hover:text-[#219E10] transition-colors truncate">
-                        +{settings.whatsapp}
+                        +{sanitizeWhatsAppNumber(settings.whatsapp)}
                       </p>
                     </div>
                   </a>
@@ -287,12 +293,13 @@ export default function Home() {
                 <iframe
                   ref={mapIframeRef}
                   title="OM Digital Studio Location"
-                  src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d15082.909675204135!2d72.8258!3d19.0760!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x3be7c6306644edc1%3A0x5da4ed8f8d648c69!2sMumbai%2C%20Maharashtra!5e0!3m2!1sen!2sin!4v1620000000000!5m2!1sen!2sin"
+                  src={mapEmbedUrl}
                   width="100%"
                   height="100%"
                   style={{ border: 0, filter: 'invert(90%) hue-rotate(180deg)' }}
-                  allowFullScreen=""
+                  allowFullScreen
                   loading="lazy"
+                  referrerPolicy="no-referrer-when-downgrade"
                 />
 
                 {/* Touch-device scroll guard overlay: vertical swipes scroll page; tap unlocks for 5s */}
@@ -342,22 +349,44 @@ export default function Home() {
                   </button>
                 )}
 
-                {/* Direct "Open in Maps" link on touch devices so it works even while overlay guards scrolling */}
+                {/* Direct "Open in Maps" link & Lock Map toggle on touch devices */}
                 {isTouch && (
-                  <a
-                    href={mapsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{
-                      backgroundColor: 'rgba(16, 16, 16, 0.9)',
-                      borderColor: 'var(--border)',
-                      color: 'var(--champagne)',
-                    }}
-                    className="absolute bottom-3 left-3 z-20 inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-full border font-['Poppins'] text-xs font-semibold shadow-lg"
-                  >
-                    <span>Open in Maps</span>
-                    <ExternalLink size={14} />
-                  </a>
+                  <div className="absolute bottom-3 left-3 right-3 z-20 flex items-center justify-between gap-2 pointer-events-none">
+                    <a
+                      href={mapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        backgroundColor: 'rgba(16, 16, 16, 0.9)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--champagne)',
+                      }}
+                      className="pointer-events-auto inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-full border font-['Poppins'] text-xs font-semibold shadow-lg"
+                    >
+                      <span>Open in Maps</span>
+                      <ExternalLink size={14} />
+                    </a>
+                    {mapInteractive && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (mapTimerRef.current) {
+                            window.clearTimeout(mapTimerRef.current)
+                            mapTimerRef.current = null
+                          }
+                          setMapInteractive(false)
+                        }}
+                        style={{
+                          backgroundColor: 'rgba(16, 16, 16, 0.9)',
+                          borderColor: 'var(--gold)',
+                          color: 'var(--champagne)',
+                        }}
+                        className="pointer-events-auto inline-flex items-center min-h-[44px] px-3.5 py-2 rounded-full border font-['Poppins'] text-xs font-semibold shadow-lg cursor-pointer"
+                      >
+                        Done
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             </motion.div>

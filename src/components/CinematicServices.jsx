@@ -26,14 +26,10 @@ const FALLBACK_PHOTOS = {
   'Baby Shower': 'https://images.unsplash.com/photo-1503454537195-1dcabb73ffb9?w=1280&fm=webp&q=75',
 }
 
+import { toWebPThumb } from '../lib/videoStore'
+
 function toCompressedWebP(url) {
-  if (!url) return ''
-  if (url.includes('images.unsplash.com')) {
-    const clean = url.replace(/([?&])(w|fm|q)=[^&]*/g, '').replace(/[?&]$/, '')
-    const sep = clean.includes('?') ? '&' : '?'
-    return `${clean}${sep}w=1280&fm=webp&q=75`
-  }
-  return url
+  return toWebPThumb(url, 1280)
 }
 
 export default function CinematicServices() {
@@ -59,6 +55,9 @@ export default function CinematicServices() {
   )
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  )
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   )
   const [isTouch, setIsTouch] = useState(() => isTouchDevice())
   const [isOnScreen, setIsOnScreen] = useState(false)
@@ -89,6 +88,7 @@ export default function CinematicServices() {
 
     const onResize = () => {
       setIsMobile(window.innerWidth < 768)
+      setIsDesktop(window.innerWidth >= 1024)
     }
     window.addEventListener('resize', onResize, { passive: true })
 
@@ -106,6 +106,7 @@ export default function CinematicServices() {
       return
     }
 
+    let lineTween = null
     const count = scenes.length
     const ctx = gsap.context(() => {
       const setFillScaleX = progressFillRef.current
@@ -119,13 +120,13 @@ export default function CinematicServices() {
         ? progressTrackRef.current.getBoundingClientRect().width
         : 0
 
-      const syncProgressUI = (rawProgress) => {
+      const syncProgressUI = (rawProgress, force = false) => {
         const p = Math.max(0, Math.min(1, rawProgress))
         if (setFillScaleX) setFillScaleX(p)
         if (setDotX) setDotX(p * trackWidth)
 
-        const scene = Math.min(count, Math.floor(p * count) + 1)
-        if (scene !== lastSceneRef.current) {
+        const scene = count > 1 ? Math.min(count, Math.round(p * (count - 1)) + 1) : 1
+        if (force || scene !== lastSceneRef.current) {
           lastSceneRef.current = scene
           if (counterRef.current) {
             counterRef.current.textContent = `${String(scene).padStart(2, '0')} / ${String(count).padStart(2, '0')}`
@@ -136,7 +137,8 @@ export default function CinematicServices() {
 
       const setLineVisible = (visible) => {
         if (!progressWrapRef.current) return
-        gsap.to(progressWrapRef.current, {
+        if (lineTween) lineTween.kill()
+        lineTween = gsap.to(progressWrapRef.current, {
           opacity: visible ? 1 : 0,
           duration: 0.2,
           ease: 'power2.out',
@@ -154,8 +156,8 @@ export default function CinematicServices() {
         gsap.set(progressWrapRef.current, { opacity: 0 })
       }
 
-      // On mobile phones, animate ONLY transform and opacity (no blur filter animation)
-      const useBlur = !isMobile
+      // Restrict animated blur strictly to desktop (>=1024px) for smooth tablet/mobile GPU performance
+      const useBlur = isDesktop
       const maxExitBlur = 'blur(12px)'
       const maxBgBlur = 'blur(20px)'
       const maxEnterBlur = 'blur(14px)'
@@ -223,14 +225,14 @@ export default function CinematicServices() {
           trackWidth = progressTrackRef.current
             ? progressTrackRef.current.getBoundingClientRect().width
             : 0
-          syncProgressUI(self.progress)
+          syncProgressUI(self.progress, true)
           setIsOnScreen(self.isActive)
           setLineVisible(self.isActive)
         },
       }
 
       // Turn off ScrollTrigger snap on touch devices so it never fights momentum scroll
-      if (!isTouch) {
+      if (!isTouch && count > 1) {
         scrollTriggerConfig.snap = {
           snapTo: (value) => {
             if (!getHasUserScrolled()) return value
@@ -305,9 +307,9 @@ export default function CinematicServices() {
           i
         )
 
-        // Switch pointer-events cleanly at midpoint
-        tl.set(slideRefs.current[i], { pointerEvents: 'none' }, i + 0.45)
-        tl.set(slideRefs.current[i + 1], { pointerEvents: 'auto' }, i + 0.45)
+        // Switch pointer-events cleanly at exact midpoint (matches Math.round threshold)
+        tl.set(slideRefs.current[i], { pointerEvents: 'none' }, i + 0.5)
+        tl.set(slideRefs.current[i + 1], { pointerEvents: 'auto' }, i + 0.5)
 
         // 4. Incoming title enters from right, settles to scale 1
         tl.to(
@@ -340,18 +342,22 @@ export default function CinematicServices() {
     }, sectionRef)
 
     return () => {
+      if (lineTween) lineTween.kill()
       ctx.revert()
       stRef.current = null
     }
-  }, [layoutReady, reducedMotion, isMobile, isTouch, scenes])
+  }, [layoutReady, reducedMotion, isMobile, isDesktop, isTouch, scenes])
 
   const scrollToScene = useCallback(
     (idx) => {
       const clamped = Math.max(0, Math.min(scenes.length - 1, idx))
       setActiveIndex(clamped)
       lastSceneRef.current = clamped + 1
+      if (counterRef.current) {
+        counterRef.current.textContent = `${String(clamped + 1).padStart(2, '0')} / ${String(scenes.length).padStart(2, '0')}`
+      }
       const st = stRef.current
-      if (!st) return
+      if (!st || scenes.length <= 1) return
       const target = st.start + (st.end - st.start) * (clamped / (scenes.length - 1))
       scrollToPosition(target, { immediate: true, lockMs: 120 })
     },
@@ -373,9 +379,6 @@ export default function CinematicServices() {
             <h2 className="font-['Playfair_Display'] text-3xl sm:text-5xl font-bold gold-text">
               Crafted for Every Milestone
             </h2>
-            <p className="font-['Poppins'] text-xs sm:text-sm font-semibold tracking-widest text-[#D4AF37] mt-3" style={{ fontVariantNumeric: 'tabular-nums' }}>
-              {`01 / ${String(scenes.length).padStart(2, '0')}`}
-            </p>
           </div>
 
           <div className="space-y-6">
@@ -485,7 +488,6 @@ export default function CinematicServices() {
                 }}
                 aria-hidden={!isActive}
                 style={{
-                  pointerEvents: isActive ? 'auto' : 'none',
                   zIndex: isActive ? 10 : 1,
                 }}
                 className="absolute inset-x-0 flex flex-col justify-center"

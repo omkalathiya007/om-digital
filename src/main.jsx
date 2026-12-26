@@ -6,12 +6,18 @@ import App from './App'
 import './index.css'
 
 if (import.meta.env.DEV) {
+  let cancelled = false
+  let stop = null
   import('./lib/devButtonAudit').then(({ startDevButtonAudit }) => {
-    const stop = startDevButtonAudit()
-    if (import.meta.hot) {
-      import.meta.hot.dispose(stop)
-    }
+    if (cancelled) return
+    stop = startDevButtonAudit()
   })
+  if (import.meta.hot) {
+    import.meta.hot.dispose(() => {
+      cancelled = true
+      if (stop) stop()
+    })
+  }
 }
 
 ReactDOM.createRoot(document.getElementById('root')).render(

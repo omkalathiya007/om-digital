@@ -69,11 +69,13 @@ function MobileCoverflow({
   disableScrollPin,
   onActivePhotoChange,
   onImageLoad,
-  sceneRefs,
+  onStageNode,
+  sceneRefs = null,
   reducedMotion,
   viewportWidth,
 }) {
   const count = photos.length
+  const photosKey = photos.map((p) => p.id).join('|')
   const sectionRef = useRef(null)
   const pinRef = useRef(null)
   const tiltRef = useRef(null)
@@ -86,13 +88,16 @@ function MobileCoverflow({
   const stRef = useRef(null)
   const activeFloatRef = useRef(0)
   const lastIdxRef = useRef(0)
+  const targetIdxRef = useRef(0)
   const settleTimerRef = useRef(null)
   const floatTweenRef = useRef(null)
   const draggingRef = useRef(false)
+  const syncingScrollRef = useRef(false)
   const lastSwipeTsRef = useRef(0)
   const touchStateRef = useRef(null)
   const cfgRef = useRef({ stepXVw: 46, depthZ: 120, rotateY: 34, scaleStep: 0.12 })
   const vwRef = useRef(viewportWidth)
+  const photosRef = useRef(photos)
   const onActivePhotoChangeRef = useRef(onActivePhotoChange)
   const { layoutReady } = useStartup()
 
@@ -104,8 +109,9 @@ function MobileCoverflow({
   }, [viewportWidth])
 
   useEffect(() => {
+    photosRef.current = photos
     onActivePhotoChangeRef.current = onActivePhotoChange
-  }, [onActivePhotoChange])
+  })
 
   // Single update function: every card's visuals derive purely from d = i - activeFloat
   const applyPose = useCallback(
@@ -154,6 +160,11 @@ function MobileCoverflow({
           if (s.glowOpacity) s.glowOpacity(glowOpacity)
         }
 
+        const glowEl = glowRefs.current[i]
+        if (glowEl) {
+          glowEl.style.visibility = glowOpacity > 0.001 ? 'visible' : 'hidden'
+        }
+
         const cardEl = cardRefs.current[i]
         if (cardEl) {
           cardEl.style.visibility = isVisible ? 'visible' : 'hidden'
@@ -168,12 +179,12 @@ function MobileCoverflow({
           counterRef.current.textContent = `${String(rounded + 1).padStart(2, '0')} / ${String(count).padStart(2, '0')}`
         }
         setActiveIndex(rounded)
-        if (photos[rounded]) {
-          onActivePhotoChangeRef.current?.(photos[rounded])
+        if (photosRef.current[rounded]) {
+          onActivePhotoChangeRef.current?.(photosRef.current[rounded])
         }
       }
     },
-    [count, photos]
+    [count]
   )
 
   const killFloatTween = useCallback(() => {
@@ -190,13 +201,27 @@ function MobileCoverflow({
     }
   }, [])
 
-  // Tween activeFloat on the visuals only (never jumps scroll position)
+  // Tween activeFloat on the visuals and sync ScrollTrigger position once settled
   const tweenFloatTo = useCallback(
-    (targetFloat, duration = 0.28) => {
+    (targetFloat, duration = 0.28, syncScroll = false) => {
       killFloatTween()
       const clampedTarget = Math.max(0, Math.min(count - 1, targetFloat))
+      targetIdxRef.current = Math.round(clampedTarget)
+      const syncScrollToTarget = () => {
+        if (!syncScroll || !stRef.current || count <= 1) return
+        const st = stRef.current
+        const targetY = Math.round(st.start + (st.end - st.start) * (clampedTarget / (count - 1)))
+        if (Math.abs(window.scrollY - targetY) > 2) {
+          syncingScrollRef.current = true
+          window.scrollTo({ top: targetY, behavior: 'instant' })
+          window.requestAnimationFrame(() => {
+            syncingScrollRef.current = false
+          })
+        }
+      }
       if (reducedMotion) {
         applyPose(clampedTarget)
+        syncScrollToTarget()
         return
       }
       const proxy = { val: activeFloatRef.current }
@@ -208,6 +233,7 @@ function MobileCoverflow({
         onComplete: () => {
           floatTweenRef.current = null
           applyPose(clampedTarget)
+          syncScrollToTarget()
         },
       })
     },
@@ -218,7 +244,8 @@ function MobileCoverflow({
     (idx) => {
       clearSettleTimer()
       const clamped = Math.max(0, Math.min(count - 1, idx))
-      tweenFloatTo(clamped, reducedMotion ? 0 : 0.34)
+      targetIdxRef.current = clamped
+      tweenFloatTo(clamped, reducedMotion ? 0 : 0.34, true)
     },
     [count, reducedMotion, clearSettleTimer, tweenFloatTo]
   )
@@ -258,13 +285,23 @@ function MobileCoverflow({
     })
 
     // Ensure card 0 is centered & sharp on initial frame (no blank frame)
-    applyPose(activeFloatRef.current)
-    if (photos[Math.round(activeFloatRef.current)]) {
-      onActivePhotoChangeRef.current?.(photos[Math.round(activeFloatRef.current)])
+    const clampedInit = Math.max(0, Math.min(count - 1, activeFloatRef.current))
+    activeFloatRef.current = clampedInit
+    lastIdxRef.current = Math.round(clampedInit)
+    targetIdxRef.current = lastIdxRef.current
+    if (counterRef.current) {
+      counterRef.current.textContent = `${String(lastIdxRef.current + 1).padStart(2, '0')} / ${String(count).padStart(2, '0')}`
+    }
+    applyPose(clampedInit)
+    if (photosRef.current[Math.round(clampedInit)]) {
+      onActivePhotoChangeRef.current?.(photosRef.current[Math.round(clampedInit)])
     }
 
+    let lastW = window.innerWidth
     const onResize = () => {
-      vwRef.current = window.innerWidth
+      if (window.innerWidth === lastW) return
+      lastW = window.innerWidth
+      vwRef.current = lastW
       syncVars()
       applyPose(activeFloatRef.current)
     }
@@ -274,7 +311,7 @@ function MobileCoverflow({
       killFloatTween()
       clearSettleTimer()
     }
-  }, [count, photos, applyPose, killFloatTween, clearSettleTimer])
+  }, [count, photosKey, applyPose, killFloatTween, clearSettleTimer])
 
   // Track visibility to toggle will-change: transform and pause dust particles off screen
   useEffect(() => {
@@ -312,21 +349,22 @@ function MobileCoverflow({
         scrub: true,
         anticipatePin: 0,
         onUpdate: (self) => {
-          if (draggingRef.current) return
+          if (draggingRef.current || syncingScrollRef.current) return
           killFloatTween()
           const targetFloat = Math.min(Math.max(self.progress, 0), 1) * (count - 1)
+          targetIdxRef.current = Math.round(targetFloat)
           applyPose(targetFloat)
 
           clearSettleTimer()
           settleTimerRef.current = window.setTimeout(() => {
             settleTimerRef.current = null
-            if (!draggingRef.current) {
+            if (!draggingRef.current && !syncingScrollRef.current) {
               tweenFloatTo(Math.round(activeFloatRef.current), 0.25)
             }
           }, 150)
         },
         onRefresh: (self) => {
-          if (self.progress <= 0.001) {
+          if (self.progress <= 0.001 && lastIdxRef.current === 0) {
             applyPose(0)
           }
         },
@@ -463,7 +501,7 @@ function MobileCoverflow({
       } else {
         targetIdx = Math.round(activeFloatRef.current)
       }
-      tweenFloatTo(targetIdx, 0.28)
+      tweenFloatTo(targetIdx, 0.28, true)
     }
 
     const onTouchCancel = () => {
@@ -498,10 +536,10 @@ function MobileCoverflow({
       if (!(rect.top < stableVh * 0.6 && rect.bottom > stableVh * 0.4)) return
       if (e.key === 'ArrowRight') {
         e.preventDefault()
-        goToIndex(lastIdxRef.current + 1)
+        goToIndex(targetIdxRef.current + 1)
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault()
-        goToIndex(lastIdxRef.current - 1)
+        goToIndex(targetIdxRef.current - 1)
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -537,12 +575,9 @@ function MobileCoverflow({
   const setStageRef = useCallback(
     (node) => {
       stageRef.current = node
-      const extRef = sceneRefs?.cardsStageRef
-      if (!extRef) return
-      if (typeof extRef === 'function') extRef(node)
-      else extRef.current = node
+      if (typeof onStageNode === 'function') onStageNode(node)
     },
-    [sceneRefs]
+    [onStageNode]
   )
 
   return (
@@ -862,6 +897,7 @@ function DesktopCoverflow({
   disableScrollPin = false,
   onActivePhotoChange,
   onImageLoad,
+  onStageNode,
   sceneRefs = null,
   viewportWidth,
   reducedMotion,
@@ -901,7 +937,7 @@ function DesktopCoverflow({
 
   // Scroll-driven pinning on tablet & desktop (unchanged)
   useEffect(() => {
-    if (!layoutReady || disableScrollPin || reducedMotion || !sectionRef.current || !pinRef.current) {
+    if (!layoutReady || disableScrollPin || reducedMotion || count <= 1 || !sectionRef.current || !pinRef.current) {
       if (stRef.current) {
         stRef.current.kill()
         stRef.current = null
@@ -948,7 +984,7 @@ function DesktopCoverflow({
     (idx) => {
       const clamped = Math.max(0, Math.min(count - 1, idx))
       setActiveFloat(clamped)
-      if (!disableScrollPin && !reducedMotion && stRef.current) {
+      if (!disableScrollPin && !reducedMotion && count > 1 && stRef.current) {
         const st = stRef.current
         const targetScroll = st.start + (st.end - st.start) * (clamped / (count - 1))
         scrollToPosition(targetScroll, { immediate: true, lockMs: 120 })
@@ -1034,12 +1070,9 @@ function DesktopCoverflow({
   const setStageRef = useCallback(
     (node) => {
       stageElRef.current = node
-      const extRef = sceneRefs?.cardsStageRef
-      if (!extRef) return
-      if (typeof extRef === 'function') extRef(node)
-      else extRef.current = node
+      if (typeof onStageNode === 'function') onStageNode(node)
     },
-    [sceneRefs]
+    [onStageNode]
   )
 
   // Desktop center-card mouse tilt via shared pointerManager + cached rect
@@ -1059,6 +1092,8 @@ function DesktopCoverflow({
     return () => {
       unregRect()
       unsubFrame()
+      centerHoverRef.current = false
+      el.style.transform = ''
     }
   }, [reducedMotion, activeIndex])
 
@@ -1190,7 +1225,9 @@ function DesktopCoverflow({
                       ? `translateX(${translateX}px) scale(${scale})`
                       : `translateX(${translateX}px) perspective(1400px) scale(${scale}) rotateY(${rotateY}deg)`,
                     transition:
-                      'transform 0.6s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1)',
+                      !disableScrollPin && !reducedMotion
+                        ? 'none'
+                        : 'transform 0.45s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1)',
                     border: isCenter
                       ? '1px solid #D4AF37'
                       : '1px solid rgba(212, 175, 55, 0.22)',
@@ -1211,7 +1248,7 @@ function DesktopCoverflow({
                       alt={photo.alt}
                       width={960}
                       height={1280}
-                      loading="lazy"
+                      loading={idx === 0 ? 'eager' : 'lazy'}
                       decoding="async"
                       onLoad={() => {
                         onImageLoad?.()

@@ -15,7 +15,7 @@ export function getBusinessSettings() {
     const raw = window.localStorage.getItem(SETTINGS_KEY)
     if (!raw) return base
     const parsed = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object') return base
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return base
     return { ...base, ...parsed }
   } catch {
     return base
@@ -36,10 +36,15 @@ export function saveBusinessSettings(settings) {
 export function subscribeBusinessSettings(callback) {
   if (typeof window === 'undefined') return () => {}
   const handler = () => callback(getBusinessSettings())
+  const storageHandler = (e) => {
+    if (e.key === null || e.key === SETTINGS_KEY) {
+      callback(getBusinessSettings())
+    }
+  }
   window.addEventListener(STORE_EVENT, handler)
-  window.addEventListener('storage', handler)
+  window.addEventListener('storage', storageHandler)
   return () => {
     window.removeEventListener(STORE_EVENT, handler)
-    window.removeEventListener('storage', handler)
+    window.removeEventListener('storage', storageHandler)
   }
 }

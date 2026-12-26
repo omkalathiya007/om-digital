@@ -6,13 +6,13 @@ import {
   LogOut, Plus, Trash2, Save, Check, ArrowUpRight, ArrowUp, ArrowDown, AlertCircle
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
-import { getBusinessSettings, saveBusinessSettings } from '../lib/settingsStore'
-import { sanitizeWhatsAppNumber } from '../lib/links'
+import { getBusinessSettings, saveBusinessSettings, subscribeBusinessSettings } from '../lib/settingsStore'
 import {
   getPhotoCategories,
   savePhotoCategories,
   getStoredPhotos,
   saveStoredPhotos,
+  subscribePhotoStore,
   photoBelongsToCategory,
   getPhotoCategoryCover,
 } from '../lib/photoStore'
@@ -21,6 +21,7 @@ import {
   saveVideoCategories,
   getStoredVideos,
   saveStoredVideos,
+  subscribeVideoStore,
   videoBelongsToCategory,
   getCategoryCover,
   toWebPThumb,
@@ -43,7 +44,19 @@ export default function AdminDashboard() {
   const [businessSettings, setBusinessSettings] = useState(getBusinessSettings)
 
   useEffect(() => {
+    const unsubPhotos = subscribePhotoStore(() => {
+      setPhotoCategories(getPhotoCategories())
+      setPhotosList(getStoredPhotos())
+    })
+    const unsubVideos = subscribeVideoStore(() => {
+      setVideoCategories(getVideoCategories())
+      setVideosList(getStoredVideos())
+    })
+    const unsubSettings = subscribeBusinessSettings(setBusinessSettings)
     return () => {
+      unsubPhotos()
+      unsubVideos()
+      unsubSettings()
       if (notifyTimerRef.current) window.clearTimeout(notifyTimerRef.current)
       if (errorTimerRef.current) window.clearTimeout(errorTimerRef.current)
     }
@@ -119,6 +132,10 @@ export default function AdminDashboard() {
       showError('Please enter a photo category name.')
       return
     }
+    if (photoCategories.some((c) => c.name.trim().toLowerCase() === trimmed.toLowerCase())) {
+      showError('A photo category with that name already exists.')
+      return
+    }
     const item = {
       id: `pcat-${Date.now()}`,
       name: trimmed,
@@ -131,9 +148,21 @@ export default function AdminDashboard() {
   }
 
   const handleRenamePhotoCategory = (id, nextName) => {
-    updatePhotoCategories(
-      photoCategories.map((c) => (c.id === id ? { ...c, name: nextName } : c))
-    )
+    const prevCat = photoCategories.find((c) => c.id === id)
+    if (!prevCat) return
+    const nextCats = photoCategories.map((c) => (c.id === id ? { ...c, name: nextName } : c))
+    if (updatePhotoCategories(nextCats)) {
+      const prevNameLower = prevCat.name.trim().toLowerCase()
+      const migratedPhotos = photosList.map((p) => {
+        const matchesId = p.categoryId != null && String(p.categoryId) === String(id)
+        const matchesName = String(p.category || '').trim().toLowerCase() === prevNameLower
+        if (matchesId || matchesName) {
+          return { ...p, category: nextName, categoryId: id }
+        }
+        return p
+      })
+      updatePhotosList(migratedPhotos)
+    }
   }
 
   const handleUpdatePhotoCategoryCover = (id, coverUrl) => {
@@ -167,11 +196,20 @@ export default function AdminDashboard() {
       showError('Please enter a valid photo URL.')
       return
     }
-    const fallbackCat = photoCategories[0]?.name || 'Wedding'
-    const selectedCat = newPhoto.category || fallbackCat
-    const item = { id: Date.now(), ...newPhoto, url: newPhoto.url.trim(), category: selectedCat }
+    const validCat = photoCategories.find((c) => c.name === newPhoto.category) || photoCategories[0]
+    if (!validCat) {
+      showError('Please create a photo category first.')
+      return
+    }
+    const item = {
+      id: Date.now(),
+      ...newPhoto,
+      url: newPhoto.url.trim(),
+      category: validCat.name,
+      categoryId: validCat.id,
+    }
     if (updatePhotosList([item, ...photosList])) {
-      setNewPhoto({ category: selectedCat, url: '', alt: '' })
+      setNewPhoto({ category: validCat.name, url: '', alt: '' })
       showNotification('Photo published successfully!')
     }
   }
@@ -212,6 +250,10 @@ export default function AdminDashboard() {
       showError('Please enter a video category name.')
       return
     }
+    if (videoCategories.some((c) => c.name.trim().toLowerCase() === trimmed.toLowerCase())) {
+      showError('A video category with that name already exists.')
+      return
+    }
     const item = {
       id: `cat-${Date.now()}`,
       name: trimmed,
@@ -226,9 +268,21 @@ export default function AdminDashboard() {
   }
 
   const handleRenameVideoCategory = (id, nextName) => {
-    updateVideoCategories(
-      videoCategories.map((c) => (c.id === id ? { ...c, name: nextName } : c))
-    )
+    const prevCat = videoCategories.find((c) => c.id === id)
+    if (!prevCat) return
+    const nextCats = videoCategories.map((c) => (c.id === id ? { ...c, name: nextName } : c))
+    if (updateVideoCategories(nextCats)) {
+      const prevNameLower = prevCat.name.trim().toLowerCase()
+      const migratedVideos = videosList.map((v) => {
+        const matchesId = v.categoryId != null && String(v.categoryId) === String(id)
+        const matchesName = String(v.category || '').trim().toLowerCase() === prevNameLower
+        if (matchesId || matchesName) {
+          return { ...v, category: nextName, categoryId: id }
+        }
+        return v
+      })
+      updateVideosList(migratedVideos)
+    }
   }
 
   const handleUpdateCategoryCover = (id, coverUrl) => {
@@ -272,30 +326,31 @@ export default function AdminDashboard() {
       showError('Please provide at least a YouTube ID/URL, MP4 URL, or thumbnail URL.')
       return
     }
-    const fallbackCat = videoCategories[0]?.name || 'Wedding Reel'
-    const selectedCatName = typeof newVideo.category === 'string' && newVideo.category
-      ? newVideo.category
-      : fallbackCat
-    const catObj = videoCategories.find((c) => c.name === selectedCatName)
+    const catObj = videoCategories.find((c) => c.name === newVideo.category) || videoCategories[0]
+    if (!catObj) {
+      showError('Please create a video category first.')
+      return
+    }
     const item = {
       id: Date.now(),
-      category: selectedCatName,
+      category: catObj.name,
+      categoryId: catObj.id,
       title: newVideo.title.trim(),
       thumb: newVideo.thumb.trim(),
       youtubeId: newVideo.youtubeId.trim(),
       videoUrl: newVideo.videoUrl.trim(),
       duration: newVideo.duration.trim(),
-      isReel: catObj ? catObj.isReel : newVideo.isReel,
+      isReel: catObj.isReel,
     }
     if (updateVideosList([item, ...videosList])) {
       setNewVideo({
-        category: selectedCatName,
+        category: catObj.name,
         title: '',
         thumb: '',
         youtubeId: '',
         videoUrl: '',
         duration: '',
-        isReel: catObj ? catObj.isReel : true,
+        isReel: catObj.isReel,
       })
       showNotification('Video/Reel added successfully!')
     }
@@ -315,9 +370,14 @@ export default function AdminDashboard() {
       showError('Please enter a valid email address.')
       return
     }
+    const waDigits = String(businessSettings.whatsapp || '').replace(/\D+/g, '')
+    if (waDigits.length < 10 || waDigits.length > 15) {
+      showError('Please enter a valid WhatsApp number (10 to 15 digits including country code).')
+      return
+    }
     const cleanSettings = {
       ...businessSettings,
-      whatsapp: sanitizeWhatsAppNumber(businessSettings.whatsapp),
+      whatsapp: waDigits,
       email,
     }
     const res = saveBusinessSettings(cleanSettings)
@@ -411,7 +471,6 @@ export default function AdminDashboard() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <h2 className="font-['Playfair_Display'] text-3xl font-bold text-white">Photos Library</h2>
-                <p className="text-sm text-white/50">Upload new high-resolution event photos or change categories.</p>
                 <p className="text-sm text-white/50">Manage Photo Collections bookshelf categories, covers, order, and photos.</p>
               </div>
             </div>
@@ -558,7 +617,7 @@ export default function AdminDashboard() {
                   className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
                 />
                 <select
-                  value={newPhoto.category || photoCategories[0]?.name || ''}
+                  value={photoCategories.some((c) => c.name === newPhoto.category) ? newPhoto.category : (photoCategories[0]?.name || '')}
                   onChange={e => setNewPhoto({ ...newPhoto, category: e.target.value })}
                   className="px-4 py-2.5 rounded-xl bg-[#141414] border border-white/10 text-sm text-white focus:outline-none focus:border-[#D4AF37]"
                 >
@@ -691,10 +750,10 @@ export default function AdminDashboard() {
                           aria-label={`Category ${idx + 1} cover URL`}
                           className="px-3 py-2 rounded-lg bg-[#141414] border border-white/10 text-sm text-white"
                         />
-                        {catVideos.length > 0 && (
+                        {catVideos.filter((v) => v.thumb).length > 0 && (
                           <div className="sm:col-span-2 flex flex-wrap items-center gap-2">
                             <span className="text-[11px] text-white/50">Quick-pick cover:</span>
-                            {catVideos.slice(0, 6).map((v) => (
+                            {catVideos.filter((v) => v.thumb).slice(0, 6).map((v) => (
                               <button
                                 key={v.id}
                                 type="button"
@@ -798,7 +857,7 @@ export default function AdminDashboard() {
                   className="px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white"
                 />
                 <select
-                  value={typeof newVideo.category === 'string' && newVideo.category ? newVideo.category : (videoCategories[0]?.name || '')}
+                  value={videoCategories.some((c) => c.name === newVideo.category) ? newVideo.category : (videoCategories[0]?.name || '')}
                   onChange={e => {
                     const cat = videoCategories.find((c) => c.name === e.target.value)
                     setNewVideo({
@@ -825,7 +884,13 @@ export default function AdminDashboard() {
               {videosList.map(vid => (
                 <div key={vid.id} className="glass-card rounded-xl overflow-hidden border border-white/10 p-4 space-y-3">
                   <div className="relative aspect-video rounded-lg overflow-hidden bg-black/60">
-                    <img src={vid.thumb} alt={vid.title} className="w-full h-full object-cover" />
+                    {vid.thumb ? (
+                      <img src={vid.thumb} alt={vid.title} className="w-full h-full object-cover" />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-white/40">
+                        <Video size={24} />
+                      </div>
+                    )}
                     <span className="absolute top-2 left-2 px-2 py-0.5 rounded text-[10px] bg-black/70 text-[#D4AF37]">
                       {vid.category}
                     </span>

@@ -2,17 +2,30 @@
 // This file creates ONE connection to Supabase reused across the whole app.
 import { createClient } from '@supabase/supabase-js'
 
-const supabaseUrl  = import.meta.env.VITE_SUPABASE_URL
-const supabaseKey  = import.meta.env.VITE_SUPABASE_ANON_KEY
+const rawUrl = String(import.meta.env.VITE_SUPABASE_URL || '').trim()
+const rawKey = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim()
 
-if (!supabaseUrl || !supabaseKey) {
+let validUrl = ''
+if (rawUrl) {
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      validUrl = rawUrl
+    }
+  } catch {
+    validUrl = ''
+  }
+}
+
+export const isSupabaseConfigured = Boolean(validUrl && rawKey)
+
+if (!isSupabaseConfigured && import.meta.env.DEV) {
   console.warn(
-    '⚠️  Supabase env vars missing. ' +
-    'Copy .env, fill VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, then restart.'
+    'Supabase env vars missing or invalid. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in .env and restart.'
   )
 }
 
 export const supabase = createClient(
-  supabaseUrl  || 'https://placeholder.supabase.co',
-  supabaseKey  || 'placeholder-key',
+  validUrl || 'https://placeholder.supabase.co',
+  rawKey || 'placeholder-key'
 )

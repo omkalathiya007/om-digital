@@ -22,11 +22,13 @@ import {
   getPhotoCategories,
   getStoredPhotos,
   getPhotoCategoryCover,
+  photoBelongsToCategory,
 } from './photoStore'
 import {
   getVideoCategories,
   getStoredVideos,
   getCategoryCover,
+  videoBelongsToCategory,
   toWebPThumb,
 } from './videoStore'
 import LoadingScreen from '../components/LoadingScreen'
@@ -57,22 +59,14 @@ function getCriticalImageUrls(pathname) {
     const pCats = getPhotoCategories()
     const pAll = getStoredPhotos()
     pCats.forEach((cat) => {
-      const catPhotos = pAll.filter(
-        (p) =>
-          String(p.category || '').toLowerCase() === String(cat.name || '').toLowerCase() ||
-          String(p.categoryId || '') === String(cat.id)
-      )
+      const catPhotos = pAll.filter((p) => photoBelongsToCategory(p, cat))
       const cover = getPhotoCategoryCover(cat, catPhotos)
       if (cover) urls.add(toWebPThumb(cover, 720))
     })
     const vCats = getVideoCategories()
     const vAll = getStoredVideos()
     vCats.forEach((cat) => {
-      const catVideos = vAll.filter(
-        (v) =>
-          String(v.category || '').toLowerCase() === String(cat.name || '').toLowerCase() ||
-          String(v.categoryId || '') === String(cat.id)
-      )
+      const catVideos = vAll.filter((v) => videoBelongsToCategory(v, cat))
       const cover = getCategoryCover(cat, catVideos)
       if (cover) urls.add(toWebPThumb(cover, 720))
     })
@@ -95,20 +89,30 @@ function decodeImageUrl(url) {
 
 export function StartupProvider({ children }) {
   const location = useLocation()
-  const [initialVisited] = useState(
-    () => typeof window !== 'undefined' && Boolean(window.sessionStorage.getItem('om_visited'))
-  )
+  const [initialVisited] = useState(() => {
+    if (typeof window === 'undefined') return false
+    try {
+      return Boolean(window.sessionStorage.getItem('om_visited'))
+    } catch {
+      return false
+    }
+  })
   const isFirstVisitRef = useRef(!initialVisited)
   const isFirstRouteMountRef = useRef(true)
 
-  const [layoutReady, setLayoutReady] = useState(false)
-  const [entryRevealReady, setEntryRevealReady] = useState(false)
+  const [readyPath, setReadyPath] = useState(null)
+  const [revealPath, setRevealPath] = useState(null)
   const [loaderState, setLoaderState] = useState(() => ({
     visible: !location.pathname.startsWith('/admin'),
     fading: false,
     progress: 0,
     isRouteTransition: initialVisited,
   }))
+
+  const isAdminRoute = location.pathname.startsWith('/admin')
+  const layoutReady = isAdminRoute || readyPath === location.pathname
+  const entryRevealReady = isAdminRoute || revealPath === location.pathname
+  const isLoadingVisible = isAdminRoute ? false : loaderState.visible
 
   // Global one-time setup: scroll environment, user input listeners, debounced resize listeners
   useEffect(() => {
@@ -129,12 +133,10 @@ export function StartupProvider({ children }) {
     const isAdmin = location.pathname.startsWith('/admin')
     if (isAdmin) {
       document.body.style.overflow = ''
-      setLayoutReady(true)
-      setEntryRevealReady(true)
-      setLoaderState({ visible: false, fading: false, progress: 100, isRouteTransition: false })
       return
     }
 
+    const currentPath = location.pathname
     let cancelled = false
     const startTime = performance.now()
     const isFirstSessionLoad = isFirstVisitRef.current && isFirstRouteMountRef.current
@@ -152,8 +154,6 @@ export function StartupProvider({ children }) {
     }
     document.body.style.overflow = 'hidden'
 
-    setLayoutReady(false)
-    setEntryRevealReady(false)
     setLoaderState({
       visible: true,
       fading: false,
@@ -161,7 +161,7 @@ export function StartupProvider({ children }) {
       isRouteTransition: !isFirstSessionLoad,
     })
 
-    const criticalUrls = getCriticalImageUrls(location.pathname)
+    const criticalUrls = getCriticalImageUrls(currentPath)
     const totalTasks = 1 + criticalUrls.length // 1 for fonts + N images
     let completedTasks = 0
 
@@ -173,7 +173,7 @@ export function StartupProvider({ children }) {
     }
 
     const fontsPromise = (document.fonts ? document.fonts.ready : Promise.resolve())
-      .catch(() => {})
+      .catch(() => { })
       .then(bumpProgress)
 
     const imagePromises = criticalUrls.map((url) =>
@@ -186,10 +186,11 @@ export function StartupProvider({ children }) {
     // 4-second absolute failsafe so site can never stay stuck
     const hardFailsafeTimer = window.setTimeout(() => {
       if (cancelled) return
+      cancelled = true
       document.body.style.overflow = ''
       if (window.__omLenis) window.__omLenis.start()
-      setLayoutReady(true)
-      setEntryRevealReady(true)
+      setReadyPath(currentPath)
+      setRevealPath(currentPath)
       setLoaderState({ visible: false, fading: false, progress: 100, isRouteTransition: !isFirstSessionLoad })
       if (isFirstSessionLoad) {
         try {
@@ -211,7 +212,7 @@ export function StartupProvider({ children }) {
         window.requestAnimationFrame(() => {
           if (cancelled) return
           // Signal components to create their ScrollTriggers once
-          setLayoutReady(true)
+          setReadyPath(currentPath)
 
           // After React commits the ScrollTriggers, run ScrollTrigger.refresh() ONCE
           window.requestAnimationFrame(() => {
@@ -240,7 +241,7 @@ export function StartupProvider({ children }) {
 
                 // Step 3.4: Unlock scrolling & play entry reveal once after loading screen is gone
                 releaseAllScrollLocks()
-                setEntryRevealReady(true)
+                setRevealPath(currentPath)
               }, fadeDurationMs)
             }, waitMin)
           })
@@ -270,11 +271,11 @@ export function StartupProvider({ children }) {
       value={{
         layoutReady,
         entryRevealReady,
-        isLoadingVisible: loaderState.visible,
+        isLoadingVisible,
       }}
     >
       <LoadingScreen
-        visible={loaderState.visible}
+        visible={isLoadingVisible}
         fading={loaderState.fading}
         progress={loaderState.progress}
         isRouteTransition={loaderState.isRouteTransition}

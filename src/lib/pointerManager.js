@@ -6,14 +6,11 @@
 const state = {
   x: -999,
   y: -999,
-  vx: 0,
-  vy: 0,
   speed: 0,
   lastTs: 0,
   visible: false,
   pressed: false,
   target: null,
-  iframeOpen: false,
 }
 
 const immediateListeners = new Set()
@@ -36,6 +33,11 @@ function refreshCachedRects() {
 
 export function getCachedRect(el) {
   if (!el) return null
+  if (rectEntries.size > 64) {
+    for (const [node] of rectEntries.entries()) {
+      if (!node || !node.isConnected) rectEntries.delete(node)
+    }
+  }
   let entry = rectEntries.get(el)
   if (!entry) {
     entry = { rect: el.getBoundingClientRect() }
@@ -50,11 +52,6 @@ export function registerRectElement(el) {
   return () => {
     rectEntries.delete(el)
   }
-}
-
-function checkIframeOverlay() {
-  if (typeof document === 'undefined') return false
-  return Boolean(document.querySelector('.lightbox-overlay iframe'))
 }
 
 function runFrame() {
@@ -96,7 +93,6 @@ function onPointerUpdate(e) {
   state.lastTs = now
   state.visible = true
   state.target = e.target
-  state.iframeOpen = checkIframeOverlay()
 
   // Move primary spotlight immediately in the event handler (1:1, zero lag)
   for (const fn of immediateListeners) {
@@ -113,7 +109,6 @@ function onPointerDown() {
 
 function onPointerUp() {
   state.pressed = false
-  state.iframeOpen = checkIframeOverlay()
   for (const fn of immediateListeners) fn(state)
 }
 
@@ -121,6 +116,8 @@ function onPointerLeave() {
   state.visible = false
   state.pressed = false
   state.speed = 0
+  state.target = null
+  needsFrame = false
   for (const fn of immediateListeners) fn(state)
   if (rafId !== null) {
     window.cancelAnimationFrame(rafId)
@@ -129,7 +126,6 @@ function onPointerLeave() {
 }
 
 function onVisibilityOrFocus() {
-  state.iframeOpen = checkIframeOverlay()
   if (document.hidden) {
     onPointerLeave()
   } else {
@@ -143,11 +139,9 @@ function attach() {
   initialized = true
 
   window.addEventListener('pointermove', onPointerUpdate, { passive: true })
-  if ('onpointerrawupdate' in window) {
-    window.addEventListener('pointerrawupdate', onPointerUpdate, { passive: true })
-  }
   window.addEventListener('pointerdown', onPointerDown, { passive: true })
   window.addEventListener('pointerup', onPointerUp, { passive: true })
+  window.addEventListener('pointercancel', onPointerUp, { passive: true })
   window.addEventListener('resize', refreshCachedRects, { passive: true })
   window.addEventListener('scroll', refreshCachedRects, { passive: true })
   window.addEventListener('focus', onVisibilityOrFocus)
@@ -162,17 +156,19 @@ function detachIfUnused() {
   initialized = false
 
   window.removeEventListener('pointermove', onPointerUpdate)
-  if ('onpointerrawupdate' in window) {
-    window.removeEventListener('pointerrawupdate', onPointerUpdate)
-  }
   window.removeEventListener('pointerdown', onPointerDown)
   window.removeEventListener('pointerup', onPointerUp)
+  window.removeEventListener('pointercancel', onPointerUp)
   window.removeEventListener('resize', refreshCachedRects)
   window.removeEventListener('scroll', refreshCachedRects)
   window.removeEventListener('focus', onVisibilityOrFocus)
   window.removeEventListener('blur', onPointerLeave)
   document.documentElement.removeEventListener('mouseleave', onPointerLeave)
   document.removeEventListener('visibilitychange', onVisibilityOrFocus)
+
+  state.target = null
+  needsFrame = false
+  rectEntries.clear()
 
   if (rafId !== null) {
     window.cancelAnimationFrame(rafId)
