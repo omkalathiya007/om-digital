@@ -379,9 +379,7 @@ function MobileBookshelf3D({
         widths[i] = pose.width
         totalW += pose.width
 
-        // Show 5 books when they fit, and always the open book + at least 1 neighbor on each side
-        const isBookVisible = absD <= 2.6 || Math.abs(i - Math.round(clamped)) <= 1
-
+        // Show all books visually (dimmer & tilted past |d| >= 2, clipped by outer overflow-x-clip)
         const s = settersRef.current[i]
         if (s) {
           s.width(pose.width)
@@ -401,8 +399,8 @@ function MobileBookshelf3D({
 
         const bookEl = bookElsRef.current[i]
         if (bookEl) {
-          bookEl.style.visibility = isBookVisible ? 'visible' : 'hidden'
-          bookEl.style.pointerEvents = isBookVisible ? 'auto' : 'none'
+          bookEl.style.visibility = 'visible'
+          bookEl.style.pointerEvents = 'none'
         }
 
         const isCoverVisible = pose.coverOpacity > 0.001
@@ -414,6 +412,7 @@ function MobileBookshelf3D({
         if (coverEl) {
           coverEl.style.pointerEvents = isCenterBook ? 'auto' : 'none'
           coverEl.style.visibility = isCoverVisible ? 'visible' : 'hidden'
+          coverEl.dataset.openCover = isCenterBook ? 'true' : 'false'
         }
         const ctaBtn = ctaBtnElsRef.current[i]
         if (ctaBtn) {
@@ -514,7 +513,7 @@ function MobileBookshelf3D({
       const target = isPinned
         ? Math.max(0, Math.round(st.start + (st.end - st.start) * (index / (count - 1))))
         : null
-      const duration = Math.min(0.9, 0.35 + 0.12 * Math.abs(index - currentIdx))
+      const duration = Math.min(1.0, 0.35 + 0.1 * Math.abs(index - currentIdx))
 
       if (reducedMotion) {
         isMovingToBookRef.current = false
@@ -933,27 +932,92 @@ function MobileBookshelf3D({
     }
   }, [count, applyPose, killFloatTween, killScrollTween, clearSettle, tweenFloatTo, openBook])
 
-  // Fallback projected-rect hit-test for taps on negative-Z tilted spines
-  const handleStageClick = useCallback(
+  // Single delegated pointer handler: elementsFromPoint -> 6px spine rect -> 24px closest spine center
+  const handleShelfPointerDown = useCallback((e) => {
+    const startedOnControl = Boolean(
+      e.target?.closest?.('[data-book-cta="true"], [data-book-play="true"], [data-bs-control="true"], [data-open-cover="true"]')
+    )
+    spinePointerRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      pointerId: e.pointerId,
+      ignored: startedOnControl,
+    }
+  }, [])
+
+  const handleShelfPointerCancel = useCallback(() => {
+    spinePointerRef.current = null
+  }, [])
+
+  const handleShelfPointerUp = useCallback(
     (e) => {
+      const down = spinePointerRef.current
+      spinePointerRef.current = null
+      if (!down || down.pointerId !== e.pointerId || down.ignored) return
       if (performance.now() - lastSwipeTsRef.current < 250) return
-      if (performance.now() - spineTapTsRef.current < 350) return
-      if (e.target?.closest?.('button, [data-book-cta="true"], [data-book-play="true"], [data-bs-control="true"]')) return
+      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) return
+
       const { clientX, clientY } = e
-      const centerIdx = lastIdxRef.current
-      const hits = []
-      for (let i = 0; i < count; i++) {
-        const el = bookElsRef.current[i]
-        if (!el || el.style.visibility === 'hidden') continue
-        const r = el.getBoundingClientRect()
-        if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
-          hits.push({ idx: i, z: parseFloat(el.style.zIndex || '0') })
+      // 1) Check elementsFromPoint for the first closed element with data-book-index
+      let targetIdx = null
+      if (typeof document.elementsFromPoint === 'function') {
+        const stack = document.elementsFromPoint(clientX, clientY)
+        for (const el of stack) {
+          if (el.closest?.('[data-book-cta="true"], [data-book-play="true"], [data-bs-control="true"], [data-open-cover="true"]')) {
+            return
+          }
+          const idxAttr = el.getAttribute?.('data-book-index')
+          if (idxAttr !== null && idxAttr !== undefined) {
+            const candidate = Number(idxAttr)
+            const bookNode = bookElsRef.current[candidate]
+            if (!Number.isNaN(candidate) && bookNode?.dataset?.isOpen !== 'true') {
+              targetIdx = candidate
+              break
+            }
+          }
         }
       }
-      if (hits.length === 0) return
-      hits.sort((a, b) => b.z - a.z)
-      if (hits[0].idx !== centerIdx) {
-        openBook(hits[0].idx)
+
+      // 2) Fallback: closed spine rect with 6px tolerance
+      if (targetIdx === null) {
+        const hits = []
+        for (let i = 0; i < count; i++) {
+          const bookEl = bookElsRef.current[i]
+          const spineEl = spineElsRef.current[i]
+          if (!bookEl || !spineEl || bookEl.dataset?.isOpen === 'true') continue
+          const face = spineEl.querySelector('.bs-spine-lift') || spineEl
+          const r = face.getBoundingClientRect()
+          if (clientX >= r.left - 6 && clientX <= r.right + 6 && clientY >= r.top - 6 && clientY <= r.bottom + 6) {
+            hits.push({ idx: i, z: parseFloat(bookEl.style.zIndex || '0') })
+          }
+        }
+        if (hits.length > 0) {
+          hits.sort((a, b) => b.z - a.z)
+          targetIdx = hits[0].idx
+        }
+      }
+
+      // 3) Fallback: closest closed spine center within 24px horizontally (within spine vertical bounds)
+      if (targetIdx === null) {
+        let bestDist = 24
+        for (let i = 0; i < count; i++) {
+          const bookEl = bookElsRef.current[i]
+          const spineEl = spineElsRef.current[i]
+          if (!bookEl || !spineEl || bookEl.dataset?.isOpen === 'true') continue
+          const face = spineEl.querySelector('.bs-spine-lift') || spineEl
+          const r = face.getBoundingClientRect()
+          if (clientY < r.top - 6 || clientY > r.bottom + 6) continue
+          const dist = Math.abs(clientX - (r.left + r.width / 2))
+          if (dist <= bestDist) {
+            bestDist = dist
+            targetIdx = i
+          }
+        }
+      }
+
+      if (targetIdx !== null) {
+        spineTapTsRef.current = performance.now()
+        openBook(targetIdx)
       }
     },
     [count, openBook]
@@ -993,6 +1057,9 @@ function MobileBookshelf3D({
       data-inview={isOnScreen ? 'true' : 'false'}
       data-mobile-bookshelf="true"
       onKeyDown={handleKeyDown}
+      onPointerDown={handleShelfPointerDown}
+      onPointerUp={handleShelfPointerUp}
+      onPointerCancel={handleShelfPointerCancel}
       aria-label={title}
       style={MOBILE_BS_VARS}
       className="relative z-10 w-full bg-transparent overflow-x-clip isolate focus:outline-none"
@@ -1062,7 +1129,9 @@ function MobileBookshelf3D({
 
       <div
         ref={pinRef}
-        onClick={handleStageClick}
+        onPointerDown={handleShelfPointerDown}
+        onPointerUp={handleShelfPointerUp}
+        onPointerCancel={handleShelfPointerCancel}
         style={{ touchAction: 'pan-y pinch-zoom' }}
         className="h-svh-screen touch-pan-y-pinch w-full relative flex flex-col justify-between pt-[72px] pb-[78px] px-4 overflow-x-clip"
       >
@@ -1276,32 +1345,14 @@ function MobileBookshelf3D({
                       data-book-index={idx}
                       tabIndex={isOpen ? -1 : 0}
                       aria-hidden={isOpen ? 'true' : undefined}
-                      aria-label={`Open ${item.label} book`}
+                      aria-label={`Open ${item.label}`}
                       onMouseEnter={() => {
                         if (onBookHover) onBookHover(item, idx)
-                      }}
-                      onPointerDown={(e) => {
-                        e.stopPropagation()
-                        spinePointerRef.current = { x: e.clientX, y: e.clientY, idx }
-                      }}
-                      onPointerCancel={() => {
-                        spinePointerRef.current = null
-                      }}
-                      onPointerUp={(e) => {
-                        e.stopPropagation()
-                        const down = spinePointerRef.current
-                        spinePointerRef.current = null
-                        if (!down || down.idx !== idx) return
-                        if (performance.now() - lastSwipeTsRef.current < 250) return
-                        if (Math.hypot(e.clientX - down.x, e.clientY - down.y) <= 12) {
-                          spineTapTsRef.current = performance.now()
-                          openBook(idx)
-                        }
                       }}
                       onClick={(e) => {
                         e.stopPropagation()
                         if (performance.now() - lastSwipeTsRef.current < 250) return
-                        if (performance.now() - spineTapTsRef.current < 350) return
+                        if (performance.now() - spineTapTsRef.current < 400) return
                         openBook(idx)
                       }}
                       onKeyDown={(e) => {
@@ -1321,7 +1372,7 @@ function MobileBookshelf3D({
                         opacity: idx === 0 ? 0 : 1,
                         visibility: idx === 0 ? 'hidden' : 'visible',
                         pointerEvents: idx === 0 ? 'none' : 'auto',
-                        touchAction: 'pan-y pinch-zoom',
+                        touchAction: 'manipulation',
                       }}
                       className="bs-spine-btn z-20"
                     >
@@ -1773,6 +1824,7 @@ function DesktopBookshelf3D({
         if (coverEl) {
           coverEl.style.pointerEvents = isCenterBook ? 'auto' : 'none'
           coverEl.style.visibility = isCoverVisible ? 'visible' : 'hidden'
+          coverEl.dataset.openCover = isCenterBook ? 'true' : 'false'
         }
         const ctaBtn = ctaBtnElsRef.current[i]
         if (ctaBtn) {
@@ -2095,7 +2147,7 @@ function DesktopBookshelf3D({
       const target = isPinned
         ? Math.max(0, Math.round(st.start + (st.end - st.start) * targetProgress))
         : null
-      const duration = Math.min(0.9, 0.35 + 0.12 * Math.abs(index - currentIdx))
+      const duration = Math.min(1.0, 0.35 + 0.1 * Math.abs(index - currentIdx))
 
       if (reducedMotion) {
         isMovingToBookRef.current = false
@@ -2269,6 +2321,93 @@ function DesktopBookshelf3D({
     window.addEventListener('om-bookshelf-return', onReturnToShelf)
     return () => window.removeEventListener('om-bookshelf-return', onReturnToShelf)
   }, [id, count, isMobile, activeIndex, applyFloatPose, setActive, killScrollTween, clearMoveInputIgnore])
+
+  // Single delegated pointer handler: elementsFromPoint -> 6px spine rect -> 24px closest spine center
+  const handleShelfPointerDown = useCallback((e) => {
+    const startedOnControl = Boolean(
+      e.target?.closest?.('[data-book-cta="true"], [data-book-play="true"], [data-bs-control="true"], [data-open-cover="true"]')
+    )
+    spinePointerRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      pointerId: e.pointerId,
+      ignored: startedOnControl,
+    }
+  }, [])
+
+  const handleShelfPointerCancel = useCallback(() => {
+    spinePointerRef.current = null
+  }, [])
+
+  const handleShelfPointerUp = useCallback(
+    (e) => {
+      const down = spinePointerRef.current
+      spinePointerRef.current = null
+      if (!down || down.pointerId !== e.pointerId || down.ignored) return
+      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) return
+
+      const { clientX, clientY } = e
+      let targetIdx = null
+      if (typeof document.elementsFromPoint === 'function') {
+        const stack = document.elementsFromPoint(clientX, clientY)
+        for (const el of stack) {
+          if (el.closest?.('[data-book-cta="true"], [data-book-play="true"], [data-bs-control="true"], [data-open-cover="true"]')) {
+            return
+          }
+          const idxAttr = el.getAttribute?.('data-book-index')
+          if (idxAttr !== null && idxAttr !== undefined) {
+            const candidate = Number(idxAttr)
+            const bookNode = bookElsRef.current[candidate]
+            if (!Number.isNaN(candidate) && bookNode?.dataset?.isOpen !== 'true') {
+              targetIdx = candidate
+              break
+            }
+          }
+        }
+      }
+
+      if (targetIdx === null) {
+        const hits = []
+        for (let i = 0; i < count; i++) {
+          const bookEl = bookElsRef.current[i]
+          const spineEl = spineElsRef.current[i]
+          if (!bookEl || !spineEl || bookEl.dataset?.isOpen === 'true') continue
+          const face = spineEl.querySelector('.bs-desktop-spine-face') || spineEl
+          const r = face.getBoundingClientRect()
+          if (clientX >= r.left - 6 && clientX <= r.right + 6 && clientY >= r.top - 6 && clientY <= r.bottom + 6) {
+            hits.push({ idx: i, z: parseFloat(bookEl.style.zIndex || '0') })
+          }
+        }
+        if (hits.length > 0) {
+          hits.sort((a, b) => b.z - a.z)
+          targetIdx = hits[0].idx
+        }
+      }
+
+      if (targetIdx === null) {
+        let bestDist = 24
+        for (let i = 0; i < count; i++) {
+          const bookEl = bookElsRef.current[i]
+          const spineEl = spineElsRef.current[i]
+          if (!bookEl || !spineEl || bookEl.dataset?.isOpen === 'true') continue
+          const face = spineEl.querySelector('.bs-desktop-spine-face') || spineEl
+          const r = face.getBoundingClientRect()
+          if (clientY < r.top - 6 || clientY > r.bottom + 6) continue
+          const dist = Math.abs(clientX - (r.left + r.width / 2))
+          if (dist <= bestDist) {
+            bestDist = dist
+            targetIdx = i
+          }
+        }
+      }
+
+      if (targetIdx !== null) {
+        spineTapTsRef.current = performance.now()
+        openBook(targetIdx)
+      }
+    },
+    [count, openBook]
+  )
 
   const handleKeyDown = (e) => {
     if (e.key === 'ArrowRight') {
@@ -2516,12 +2655,12 @@ function DesktopBookshelf3D({
                     data-spine-btn="true"
                     data-category-id={item.id}
                     data-book-index={idx}
-                    aria-label={`Open ${item.label} book`}
+                    aria-label={`Open ${item.label}`}
                     onMouseEnter={() => {
                       if (onBookHover) onBookHover(item, idx)
                     }}
                     onClick={() => openBook(idx)}
-                    style={{ position: 'absolute', inset: '-6px', padding: '6px' }}
+                    style={{ position: 'absolute', inset: '-6px', padding: '6px', touchAction: 'manipulation' }}
                     className="bs-reduced-spine-btn z-10"
                   >
                     <span
@@ -2578,6 +2717,9 @@ function DesktopBookshelf3D({
       tabIndex={0}
       data-inview={isOnScreen ? 'true' : 'false'}
       onKeyDown={handleKeyDown}
+      onPointerDown={handleShelfPointerDown}
+      onPointerUp={handleShelfPointerUp}
+      onPointerCancel={handleShelfPointerCancel}
       aria-label={title}
       style={{ touchAction: 'pan-y pinch-zoom' }}
       className={`touch-pan-y-pinch relative z-10 w-full bg-transparent overflow-x-clip focus:outline-none flex flex-col justify-center ${isMobile ? 'py-10' : 'min-h-svh-screen py-12'
@@ -2783,30 +2925,13 @@ function DesktopBookshelf3D({
                       data-book-index={idx}
                       tabIndex={isOpen ? -1 : 0}
                       aria-hidden={isOpen ? 'true' : undefined}
-                      aria-label={`Open ${item.label} book`}
+                      aria-label={`Open ${item.label}`}
                       onMouseEnter={() => {
                         if (onBookHover) onBookHover(item, idx)
                       }}
-                      onPointerDown={(e) => {
-                        e.stopPropagation()
-                        spinePointerRef.current = { x: e.clientX, y: e.clientY, idx }
-                      }}
-                      onPointerCancel={() => {
-                        spinePointerRef.current = null
-                      }}
-                      onPointerUp={(e) => {
-                        e.stopPropagation()
-                        const down = spinePointerRef.current
-                        spinePointerRef.current = null
-                        if (!down || down.idx !== idx) return
-                        if (Math.hypot(e.clientX - down.x, e.clientY - down.y) <= 12) {
-                          spineTapTsRef.current = performance.now()
-                          openBook(idx)
-                        }
-                      }}
                       onClick={(e) => {
                         e.stopPropagation()
-                        if (performance.now() - spineTapTsRef.current < 350) return
+                        if (performance.now() - spineTapTsRef.current < 400) return
                         openBook(idx)
                       }}
                       onKeyDown={(e) => {
@@ -2825,7 +2950,7 @@ function DesktopBookshelf3D({
                         opacity: idx === 0 ? 0 : 1,
                         visibility: idx === 0 ? 'hidden' : 'visible',
                         pointerEvents: idx === 0 ? 'none' : 'auto',
-                        touchAction: 'pan-y pinch-zoom',
+                        touchAction: 'manipulation',
                       }}
                       className="bs-desktop-spine-btn z-20"
                     >
@@ -3146,7 +3271,7 @@ function DesktopBookshelf3D({
       </div>
 
       {/* ── Bottom Controls: Prev/Next Arrows, Dots & Counter ── */}
-      <div className="relative z-20 flex flex-wrap items-center justify-center gap-3 sm:gap-5 mt-5 px-4">
+      <div data-bs-control="true" className="relative z-20 flex flex-wrap items-center justify-center gap-3 sm:gap-5 mt-5 px-4">
         <button
           type="button"
           onClick={() => handleSelectBook(activeIndex - 1)}
