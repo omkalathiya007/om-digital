@@ -1292,209 +1292,77 @@ export default function Gallery() {
 
       {/* ────────────────── PHOTO LIGHTBOX MODAL (portal at z-150) ────────────────── */}
       {typeof document !== 'undefined' && createPortal(
-      <AnimatePresence>
-        {lightboxPhoto && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1, transition: { duration: 0.16 } }}
-            exit={{ opacity: 0, transition: { duration: 0.12 } }}
-            style={{ backgroundColor: 'rgba(16, 16, 16, 0.95)' }}
-            className="lightbox-overlay p-4 backdrop-blur-md"
-            onClick={() => {
-              setLightboxPhoto(null)
-              setLightboxZoomed(false)
-            }}
-            onTouchStart={(e) => {
-              lightboxTouchStartXRef.current = e.touches[0].clientX
-            }}
-            onTouchEnd={(e) => {
-              if (lightboxTouchStartXRef.current === null) return
-              const delta = e.changedTouches[0].clientX - lightboxTouchStartXRef.current
-              lightboxTouchStartXRef.current = null
-              if (Math.abs(delta) > 45) {
-                if (delta < 0) goNextPhoto()
-                else goPrevPhoto()
-              }
-            }}
-          >
-            {/* Top-right controls: Zoom & Close */}
-            <div
-              className="absolute top-5 right-5 flex items-center gap-2 z-20"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                onClick={() => setLightboxZoomed((z) => !z)}
-                style={{
-                  backgroundColor: '#242424',
-                  borderColor: 'rgba(212, 175, 55, 0.35)',
-                  color: '#D4AF37',
-                }}
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center p-2.5 rounded-full border hover:border-[#D4AF37] transition-colors cursor-pointer"
-                aria-label={lightboxZoomed ? 'Zoom out' : 'Zoom in'}
-              >
-                {lightboxZoomed ? <ZoomOut size={22} /> : <ZoomIn size={22} />}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setLightboxPhoto(null)
-                  setLightboxZoomed(false)
-                }}
-                style={{
-                  backgroundColor: '#242424',
-                  borderColor: 'rgba(212, 175, 55, 0.35)',
-                  color: '#D4AF37',
-                }}
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center p-2.5 rounded-full border hover:border-[#D4AF37] transition-colors cursor-pointer"
-                aria-label="Close lightbox"
-              >
-                <X size={22} />
-              </button>
-            </div>
-
-            {/* Prev / Next Navigation */}
-            {filteredPhotos.length > 1 && (
-              <>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    goPrevPhoto()
-                  }}
-                  aria-label="Previous photo"
-                  style={{
-                    backgroundColor: '#242424',
-                    borderColor: 'rgba(212, 175, 55, 0.35)',
-                    color: '#D4AF37',
-                  }}
-                  className="absolute left-3 sm:left-6 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full border hover:border-[#D4AF37] flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <ChevronLeft size={22} />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    goNextPhoto()
-                  }}
-                  aria-label="Next photo"
-                  style={{
-                    backgroundColor: '#242424',
-                    borderColor: 'rgba(212, 175, 55, 0.35)',
-                    color: '#D4AF37',
-                  }}
-                  className="absolute right-3 sm:right-6 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full border hover:border-[#D4AF37] flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <ChevronRight size={22} />
-                </button>
-              </>
-            )}
-
-            <div
-              style={{ backgroundColor: '#242424', borderColor: 'rgba(212, 175, 55, 0.3)' }}
-              className="max-w-5xl w-full max-h-[88vh] relative rounded-2xl overflow-hidden border shadow-2xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div
-                style={{ backgroundColor: '#101010' }}
-                className={`w-full max-h-[74vh] flex items-center justify-center ${lightboxZoomed ? 'overflow-auto' : 'overflow-hidden'
-                  }`}
-              >
-                <img
-                  src={toWebPThumb(lightboxPhoto.url, 1600)}
-                  alt={lightboxPhoto.alt}
-                  onClick={() => setLightboxZoomed((z) => !z)}
-                  style={{
-                    transform: lightboxZoomed ? 'scale(1.85)' : 'scale(1)',
-                    transformOrigin: 'center center',
-                    transition: 'transform 0.3s ease',
-                  }}
-                  className={`w-auto max-w-full max-h-[74vh] object-contain ${lightboxZoomed ? 'cursor-zoom-out' : 'cursor-zoom-in'
-                    }`}
-                />
-              </div>
-              <div
-                style={{ backgroundColor: '#242424', borderColor: 'rgba(212, 175, 55, 0.25)' }}
-                className="p-4 flex flex-wrap gap-4 justify-between items-center text-sm border-t"
-              >
-                <div>
-                  <span style={{ color: '#D4AF37' }} className="text-xs font-semibold uppercase">
-                    {lightboxPhoto.category}
-                  </span>
-                  <p style={{ color: '#FFFFF0' }} className="font-medium">
-                    {lightboxPhoto.alt}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  {filteredPhotos.length > 1 && activePhotoIdx >= 0 && (
-                    <span style={{ color: '#F5E6BE' }} className="text-xs font-semibold tabular-nums">
-                      {activePhotoIdx + 1} / {filteredPhotos.length}
-                    </span>
-                  )}
-                  <a
-                    href={buildWhatsAppUrl(
-                      settings.whatsapp,
-                      `Hi OM Digital, I loved this photo from your portfolio: ${lightboxPhoto.alt}`
-                    )}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{
-                      background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
-                      color: '#101010',
-                    }}
-                    className="inline-flex items-center min-h-[44px] px-4 py-2 rounded-full font-semibold text-sm hover:brightness-110 transition-all"
-                  >
-                    Enquire Shoot
-                  </a>
-                </div>
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>,
-      document.body
-      )}
-
-      {/* ────────────────── VIDEO PLAYER POPUP MODAL (portal at z-150) ────────────────── */}
-      {typeof document !== 'undefined' && createPortal(
-      <AnimatePresence>
-        {activeVideo && (() => {
-          const ytId = extractYouTubeId(activeVideo.youtubeId || activeVideo.videoUrl)
-          return (
+        <AnimatePresence>
+          {lightboxPhoto && (
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1, transition: { duration: 0.16 } }}
               exit={{ opacity: 0, transition: { duration: 0.12 } }}
               style={{ backgroundColor: 'rgba(16, 16, 16, 0.95)' }}
               className="lightbox-overlay p-4 backdrop-blur-md"
-              onClick={() => setActiveVideo(null)}
+              onClick={() => {
+                setLightboxPhoto(null)
+                setLightboxZoomed(false)
+              }}
+              onTouchStart={(e) => {
+                lightboxTouchStartXRef.current = e.touches[0].clientX
+              }}
+              onTouchEnd={(e) => {
+                if (lightboxTouchStartXRef.current === null) return
+                const delta = e.changedTouches[0].clientX - lightboxTouchStartXRef.current
+                lightboxTouchStartXRef.current = null
+                if (Math.abs(delta) > 45) {
+                  if (delta < 0) goNextPhoto()
+                  else goPrevPhoto()
+                }
+              }}
             >
-              {/* Close button */}
-              <button
-                type="button"
-                onClick={() => setActiveVideo(null)}
-                style={{
-                  backgroundColor: '#242424',
-                  borderColor: 'rgba(212, 175, 55, 0.35)',
-                  color: '#D4AF37',
-                }}
-                className="absolute top-5 right-5 min-w-[44px] min-h-[44px] flex items-center justify-center p-2.5 rounded-full border hover:border-[#D4AF37] transition-colors z-20 cursor-pointer"
-                aria-label="Close video player"
+              {/* Top-right controls: Zoom & Close */}
+              <div
+                className="absolute top-5 right-5 flex items-center gap-2 z-20"
+                onClick={(e) => e.stopPropagation()}
               >
-                <X size={22} />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxZoomed((z) => !z)}
+                  style={{
+                    backgroundColor: '#242424',
+                    borderColor: 'rgba(212, 175, 55, 0.35)',
+                    color: '#D4AF37',
+                  }}
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center p-2.5 rounded-full border hover:border-[#D4AF37] transition-colors cursor-pointer"
+                  aria-label={lightboxZoomed ? 'Zoom out' : 'Zoom in'}
+                >
+                  {lightboxZoomed ? <ZoomOut size={22} /> : <ZoomIn size={22} />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLightboxPhoto(null)
+                    setLightboxZoomed(false)
+                  }}
+                  style={{
+                    backgroundColor: '#242424',
+                    borderColor: 'rgba(212, 175, 55, 0.35)',
+                    color: '#D4AF37',
+                  }}
+                  className="min-w-[44px] min-h-[44px] flex items-center justify-center p-2.5 rounded-full border hover:border-[#D4AF37] transition-colors cursor-pointer"
+                  aria-label="Close lightbox"
+                >
+                  <X size={22} />
+                </button>
+              </div>
 
-              {/* Prev / Next Video */}
-              {filteredVideos.length > 1 && (
+              {/* Prev / Next Navigation */}
+              {filteredPhotos.length > 1 && (
                 <>
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation()
-                      goPrevVideo()
+                      goPrevPhoto()
                     }}
-                    aria-label="Previous video"
+                    aria-label="Previous photo"
                     style={{
                       backgroundColor: '#242424',
                       borderColor: 'rgba(212, 175, 55, 0.35)',
@@ -1508,9 +1376,9 @@ export default function Gallery() {
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation()
-                      goNextVideo()
+                      goNextPhoto()
                     }}
-                    aria-label="Next video"
+                    aria-label="Next photo"
                     style={{
                       backgroundColor: '#242424',
                       borderColor: 'rgba(212, 175, 55, 0.35)',
@@ -1524,58 +1392,190 @@ export default function Gallery() {
               )}
 
               <div
-                className="flex flex-col items-center gap-3 w-full max-w-4xl"
+                style={{ backgroundColor: '#242424', borderColor: 'rgba(212, 175, 55, 0.3)' }}
+                className="max-w-5xl w-full max-h-[88vh] relative rounded-2xl overflow-hidden border shadow-2xl"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div
-                  className={`relative bg-[#101010] rounded-2xl overflow-hidden border border-[#D4AF37]/50 shadow-2xl w-full ${activeVideo.isReel
-                    ? 'max-w-[340px] sm:max-w-[380px] aspect-[9/16] max-h-[80vh]'
-                    : 'max-w-4xl aspect-video'
+                  style={{ backgroundColor: '#101010' }}
+                  className={`w-full max-h-[74vh] flex items-center justify-center ${lightboxZoomed ? 'overflow-auto' : 'overflow-hidden'
                     }`}
                 >
-                  {ytId ? (
-                    <iframe
-                      key={ytId}
-                      title={activeVideo.title}
-                      src={`https://www.youtube-nocookie.com/embed/${ytId}?rel=0&autoplay=1`}
-                      className="w-full h-full border-0"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      allowFullScreen
-                    />
-                  ) : activeVideo.videoUrl ? (
-                    <video
-                      key={activeVideo.videoUrl}
-                      src={activeVideo.videoUrl}
-                      poster={toWebPThumb(activeVideo.thumb, 720)}
-                      controls
-                      autoPlay
-                      playsInline
-                      preload="metadata"
-                      className="w-full h-full object-contain bg-[#101010]"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-[#FFFFF0]/70 text-sm font-['Poppins'] p-6 text-center">
-                      No public video source available for this item.
-                    </div>
-                  )}
+                  <img
+                    src={toWebPThumb(lightboxPhoto.url, 1600)}
+                    alt={lightboxPhoto.alt}
+                    onClick={() => setLightboxZoomed((z) => !z)}
+                    style={{
+                      transform: lightboxZoomed ? 'scale(1.85)' : 'scale(1)',
+                      transformOrigin: 'center center',
+                      transition: 'transform 0.3s ease',
+                    }}
+                    className={`w-auto max-w-full max-h-[74vh] object-contain ${lightboxZoomed ? 'cursor-zoom-out' : 'cursor-zoom-in'
+                      }`}
+                  />
                 </div>
-
-                <div className="text-center px-4">
-                  <h4 className="font-['Playfair_Display'] text-lg sm:text-xl font-bold text-[#F5E6BE]">
-                    {activeVideo.title}
-                  </h4>
-                  {activeVideo.duration && (
-                    <p className="text-xs text-[#FFFFF0]/70 font-['Poppins'] mt-0.5">
-                      Duration: {activeVideo.duration}
+                <div
+                  style={{ backgroundColor: '#242424', borderColor: 'rgba(212, 175, 55, 0.25)' }}
+                  className="p-4 flex flex-wrap gap-4 justify-between items-center text-sm border-t"
+                >
+                  <div>
+                    <span style={{ color: '#D4AF37' }} className="text-xs font-semibold uppercase">
+                      {lightboxPhoto.category}
+                    </span>
+                    <p style={{ color: '#FFFFF0' }} className="font-medium">
+                      {lightboxPhoto.alt}
                     </p>
-                  )}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {filteredPhotos.length > 1 && activePhotoIdx >= 0 && (
+                      <span style={{ color: '#F5E6BE' }} className="text-xs font-semibold tabular-nums">
+                        {activePhotoIdx + 1} / {filteredPhotos.length}
+                      </span>
+                    )}
+                    <a
+                      href={buildWhatsAppUrl(
+                        settings.whatsapp,
+                        `Hi OM Digital, I loved this photo from your portfolio: ${lightboxPhoto.alt}`
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        background: 'linear-gradient(135deg, #F5E6BE, #D4AF37, #CD7F32)',
+                        color: '#101010',
+                      }}
+                      className="inline-flex items-center min-h-[44px] px-4 py-2 rounded-full font-semibold text-sm hover:brightness-110 transition-all"
+                    >
+                      Enquire Shoot
+                    </a>
+                  </div>
                 </div>
               </div>
             </motion.div>
-          )
-        })()}
-      </AnimatePresence>,
-      document.body
+          )}
+        </AnimatePresence>,
+        document.body
+      )}
+
+      {/* ────────────────── VIDEO PLAYER POPUP MODAL (portal at z-150) ────────────────── */}
+      {typeof document !== 'undefined' && createPortal(
+        <AnimatePresence>
+          {activeVideo && (() => {
+            const ytId = extractYouTubeId(activeVideo.youtubeId || activeVideo.videoUrl)
+            return (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1, transition: { duration: 0.16 } }}
+                exit={{ opacity: 0, transition: { duration: 0.12 } }}
+                style={{ backgroundColor: 'rgba(16, 16, 16, 0.95)' }}
+                className="lightbox-overlay p-4 backdrop-blur-md"
+                onClick={() => setActiveVideo(null)}
+              >
+                {/* Close button */}
+                <button
+                  type="button"
+                  onClick={() => setActiveVideo(null)}
+                  style={{
+                    backgroundColor: '#242424',
+                    borderColor: 'rgba(212, 175, 55, 0.35)',
+                    color: '#D4AF37',
+                  }}
+                  className="absolute top-5 right-5 min-w-[44px] min-h-[44px] flex items-center justify-center p-2.5 rounded-full border hover:border-[#D4AF37] transition-colors z-20 cursor-pointer"
+                  aria-label="Close video player"
+                >
+                  <X size={22} />
+                </button>
+
+                {/* Prev / Next Video */}
+                {filteredVideos.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        goPrevVideo()
+                      }}
+                      aria-label="Previous video"
+                      style={{
+                        backgroundColor: '#242424',
+                        borderColor: 'rgba(212, 175, 55, 0.35)',
+                        color: '#D4AF37',
+                      }}
+                      className="absolute left-3 sm:left-6 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full border hover:border-[#D4AF37] flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <ChevronLeft size={22} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        goNextVideo()
+                      }}
+                      aria-label="Next video"
+                      style={{
+                        backgroundColor: '#242424',
+                        borderColor: 'rgba(212, 175, 55, 0.35)',
+                        color: '#D4AF37',
+                      }}
+                      className="absolute right-3 sm:right-6 top-1/2 -translate-y-1/2 z-20 w-11 h-11 rounded-full border hover:border-[#D4AF37] flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <ChevronRight size={22} />
+                    </button>
+                  </>
+                )}
+
+                <div
+                  className="flex flex-col items-center gap-3 w-full max-w-4xl"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div
+                    className={`relative bg-[#101010] rounded-2xl overflow-hidden border border-[#D4AF37]/50 shadow-2xl w-full ${activeVideo.isReel
+                      ? 'max-w-[340px] sm:max-w-[380px] aspect-[9/16] max-h-[80vh]'
+                      : 'max-w-4xl aspect-video'
+                      }`}
+                  >
+                    {ytId ? (
+                      <iframe
+                        key={ytId}
+                        title={activeVideo.title}
+                        src={`https://www.youtube-nocookie.com/embed/${ytId}?rel=0&autoplay=1`}
+                        className="w-full h-full border-0"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                      />
+                    ) : activeVideo.videoUrl ? (
+                      <video
+                        key={activeVideo.videoUrl}
+                        src={activeVideo.videoUrl}
+                        poster={toWebPThumb(activeVideo.thumb, 720)}
+                        controls
+                        autoPlay
+                        playsInline
+                        preload="metadata"
+                        className="w-full h-full object-contain bg-[#101010]"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-[#FFFFF0]/70 text-sm font-['Poppins'] p-6 text-center">
+                        No public video source available for this item.
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="text-center px-4">
+                    <h4 className="font-['Playfair_Display'] text-lg sm:text-xl font-bold text-[#F5E6BE]">
+                      {activeVideo.title}
+                    </h4>
+                    {activeVideo.duration && (
+                      <p className="text-xs text-[#FFFFF0]/70 font-['Poppins'] mt-0.5">
+                        Duration: {activeVideo.duration}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </motion.div>
+            )
+          })()}
+        </AnimatePresence>,
+        document.body
       )}
 
       {/* Gold safety toast if an album target is missing */}
