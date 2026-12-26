@@ -130,10 +130,61 @@
 /* ---------- Glassmorphism card — semi-transparent so 3D peeks through ---------- */
 .glass-card {
   background: var(--bg-card-glass);
-  backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
   border: 1px solid var(--border);
   border-radius: 1rem;
+}
+
+/* ---------- Stable small-viewport height helpers (100vh fallback + 100svh) ---------- */
+.h-svh-screen {
+  height: 100vh;
+}
+
+.min-h-svh-screen {
+  min-height: 100vh;
+}
+
+.min-h-svh-minus-header {
+  min-height: calc(100vh - 80px);
+}
+
+.mobile-menu-panel {
+  max-height: calc(100vh - 64px - env(safe-area-inset-top));
+}
+
+@supports (height: 100svh) {
+  .h-svh-screen {
+    height: 100svh;
+  }
+
+  .min-h-svh-screen {
+    min-height: 100svh;
+  }
+
+  .min-h-svh-minus-header {
+    min-height: calc(100svh - 80px);
+  }
+
+  .mobile-menu-panel {
+    max-height: calc(100svh - 64px - env(safe-area-inset-top));
+  }
+}
+
+.touch-pan-y-pinch {
+  touch-action: pan-y pinch-zoom;
+}
+
+/* ---------- Mobile (<768px): cap blur and keep cursor glow beneath mobile menu (70) ---------- */
+@media (max-width: 767px) {
+  .glass-card {
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+  }
+
+  [data-cursor-layer="glow"] {
+    z-index: 45 !important;
+  }
 }
 
 /* ---------- Primary accent button (cream-gold, dark text) ---------- */
@@ -378,7 +429,7 @@
   animation-play-state: paused;
 }
 
-.bookshelf-cta-btn[data-active="true"] .bookshelf-cta-shine {
+[data-inview="true"] .bookshelf-cta-btn[data-active="true"] .bookshelf-cta-shine {
   animation-play-state: running;
 }
 

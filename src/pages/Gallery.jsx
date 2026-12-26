@@ -18,6 +18,7 @@ import {
   setIsNavigating,
   killAllScrollMotion,
   ignoreScrollInputFor,
+  classifySwipeIntent,
   scrollToPosition,
   runSingleScrollTriggerRefresh,
 } from '../lib/scrollManager'
@@ -78,7 +79,7 @@ export default function Gallery() {
   const [visiblePhotoCount, setVisiblePhotoCount] = useState(BATCH_SIZE)
   const [lightboxPhoto, setLightboxPhoto] = useState(null)
   const [lightboxZoomed, setLightboxZoomed] = useState(false)
-  const lightboxTouchStartXRef = useRef(null)
+  const lightboxTouchStateRef = useRef(null)
   const photoAlbumRef = useRef(null)
 
   // Dynamic video categories & videos (synced with Admin Dashboard via videoStore)
@@ -515,7 +516,7 @@ export default function Gallery() {
   }, [activeVideo, goPrevVideo, goNextVideo])
 
   return (
-    <div style={{ color: 'var(--text)' }} className="w-full bg-transparent min-h-screen pt-28">
+    <div style={{ color: 'var(--text)' }} className="w-full bg-transparent min-h-svh-screen pt-28">
       <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 md:py-16">
         {/* Header with Title & Department Switcher */}
         <div className="relative z-10 text-center mb-12">
@@ -606,8 +607,7 @@ export default function Gallery() {
               <section
                 id="photo-album-section"
                 ref={photoAlbumRef}
-                style={{ minHeight: 'calc(100svh - 80px)' }}
-                className="pt-8 pb-8 scroll-mt-28 bg-transparent relative z-10"
+                className="min-h-svh-minus-header pt-8 pb-8 scroll-mt-28 bg-transparent relative z-10"
               >
                 {/* Unique slug-safe anchors pre-rendered for every photo category */}
                 {photoCategories.map((cat) => (
@@ -870,8 +870,7 @@ export default function Gallery() {
               <section
                 id="video-grid-section"
                 ref={videoGridRef}
-                style={{ minHeight: 'calc(100svh - 80px)' }}
-                className="pt-8 pb-8 scroll-mt-28 bg-transparent relative z-10"
+                className="min-h-svh-minus-header pt-8 pb-8 scroll-mt-28 bg-transparent relative z-10"
               >
                 {/* Unique slug-safe anchors pre-rendered for every video category */}
                 {videoCategories.map((cat) => (
@@ -1299,22 +1298,41 @@ export default function Gallery() {
               animate={{ opacity: 1, transition: { duration: 0.16 } }}
               exit={{ opacity: 0, transition: { duration: 0.12 } }}
               style={{ backgroundColor: 'rgba(16, 16, 16, 0.95)' }}
-              className="lightbox-overlay p-4 backdrop-blur-md"
+              className="lightbox-overlay p-4 backdrop-blur-sm md:backdrop-blur-md touch-pan-y-pinch"
               onClick={() => {
                 setLightboxPhoto(null)
                 setLightboxZoomed(false)
               }}
               onTouchStart={(e) => {
-                lightboxTouchStartXRef.current = e.touches[0].clientX
+                if (lightboxZoomed) {
+                  lightboxTouchStateRef.current = null
+                  return
+                }
+                const t = e.touches[0]
+                if (t) lightboxTouchStateRef.current = { x: t.clientX, y: t.clientY, intent: null }
+              }}
+              onTouchMove={(e) => {
+                const st = lightboxTouchStateRef.current
+                if (!st || st.intent) return
+                const t = e.touches[0]
+                if (t) st.intent = classifySwipeIntent(t.clientX - st.x, t.clientY - st.y)
               }}
               onTouchEnd={(e) => {
-                if (lightboxTouchStartXRef.current === null) return
-                const delta = e.changedTouches[0].clientX - lightboxTouchStartXRef.current
-                lightboxTouchStartXRef.current = null
-                if (Math.abs(delta) > 45) {
-                  if (delta < 0) goNextPhoto()
+                const st = lightboxTouchStateRef.current
+                lightboxTouchStateRef.current = null
+                if (!st) return
+                const t = e.changedTouches[0]
+                if (!t) return
+                const dx = t.clientX - st.x
+                const dy = t.clientY - st.y
+                const finalIntent = st.intent ?? classifySwipeIntent(dx, dy)
+                if (finalIntent === 'horizontal' && classifySwipeIntent(dx, dy) === 'horizontal' && Math.abs(dx) > 45) {
+                  if (dx < 0) goNextPhoto()
                   else goPrevPhoto()
                 }
+              }}
+              onTouchCancel={() => {
+                lightboxTouchStateRef.current = null
               }}
             >
               {/* Top-right controls: Zoom & Close */}

@@ -8,9 +8,16 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import { ArrowRight } from 'lucide-react'
 import { SERVICES, PHOTOS } from '../data/sampleData'
 import { useStartup } from '../lib/StartupContext'
-import { getHasUserScrolled, scrollToPosition } from '../lib/scrollManager'
+import {
+  initScrollEnvironment,
+  getHasUserScrolled,
+  getStableViewportHeight,
+  isTouchDevice,
+  scrollToPosition,
+} from '../lib/scrollManager'
 
 gsap.registerPlugin(ScrollTrigger)
+initScrollEnvironment()
 
 const FALLBACK_PHOTOS = {
   Wedding: 'https://images.unsplash.com/photo-1519741497674-611481863552?w=1280&fm=webp&q=75',
@@ -53,6 +60,8 @@ export default function CinematicServices() {
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   )
+  const [isTouch, setIsTouch] = useState(() => isTouchDevice())
+  const [isOnScreen, setIsOnScreen] = useState(false)
 
   const scenes = useMemo(() => {
     return SERVICES.map((srv) => {
@@ -68,11 +77,15 @@ export default function CinematicServices() {
     })
   }, [])
 
-  // Listen for reduced-motion / resize (debounced refresh handled globally)
+  // Listen for reduced-motion / pointer / width resize (debounced refresh handled globally)
   useEffect(() => {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
     const onMqChange = (e) => setReducedMotion(e.matches)
     mq.addEventListener('change', onMqChange)
+
+    const pointerMq = window.matchMedia('(pointer: coarse)')
+    const onPointerChange = (e) => setIsTouch(e.matches)
+    pointerMq.addEventListener('change', onPointerChange)
 
     const onResize = () => {
       setIsMobile(window.innerWidth < 768)
@@ -81,6 +94,7 @@ export default function CinematicServices() {
 
     return () => {
       mq.removeEventListener('change', onMqChange)
+      pointerMq.removeEventListener('change', onPointerChange)
       window.removeEventListener('resize', onResize)
     }
   }, [])
@@ -140,11 +154,13 @@ export default function CinematicServices() {
         gsap.set(progressWrapRef.current, { opacity: 0 })
       }
 
-      const maxExitBlur = isMobile ? 'blur(6px)' : 'blur(12px)'
-      const maxBgBlur = isMobile ? 'blur(6px)' : 'blur(20px)'
-      const maxEnterBlur = isMobile ? 'blur(6px)' : 'blur(14px)'
-      const exitScale = isMobile ? 1.8 : 2.5
-      const enterScale = isMobile ? 1.7 : 2.2
+      // On mobile phones, animate ONLY transform and opacity (no blur filter animation)
+      const useBlur = !isMobile
+      const maxExitBlur = 'blur(12px)'
+      const maxBgBlur = 'blur(20px)'
+      const maxEnterBlur = 'blur(14px)'
+      const exitScale = isMobile ? 1.5 : 2.5
+      const enterScale = isMobile ? 1.4 : 2.2
       const shiftX = isMobile ? 25 : 45
 
       // Initialize all 4 scenes
@@ -153,7 +169,7 @@ export default function CinematicServices() {
         gsap.set(bgRefs.current[idx], {
           opacity: isFirst ? 1 : 0,
           scale: isFirst ? 1 : 1.08,
-          filter: isFirst ? 'blur(0px)' : maxEnterBlur,
+          ...(useBlur ? { filter: isFirst ? 'blur(0px)' : maxEnterBlur } : { filter: 'none' }),
           force3D: true,
         })
         gsap.set(slideRefs.current[idx], {
@@ -162,7 +178,7 @@ export default function CinematicServices() {
         gsap.set(titleRefs.current[idx], {
           xPercent: isFirst ? 0 : shiftX,
           scale: isFirst ? 1 : enterScale,
-          filter: isFirst ? 'blur(0px)' : maxEnterBlur,
+          ...(useBlur ? { filter: isFirst ? 'blur(0px)' : maxEnterBlur } : { filter: 'none' }),
           opacity: isFirst ? 1 : 0,
           force3D: true,
         })
@@ -173,53 +189,75 @@ export default function CinematicServices() {
         })
       })
 
-      const tl = gsap.timeline({
-        scrollTrigger: {
-          trigger: sectionRef.current,
-          pin: true,
-          anticipatePin: 1,
-          scrub: 1,
-          start: 'top top',
-          end: isMobile ? '+=240%' : '+=400%',
-          invalidateOnRefresh: true,
-          snap: {
-            snapTo: (value) => {
-              if (!getHasUserScrolled()) return value
-              const step = 1 / (count - 1)
-              return Math.round(value / step) * step
-            },
-            duration: { min: 0.2, max: 0.45 },
-            delay: 0.08,
-            ease: 'power2.out',
-          },
-          onUpdate: (self) => {
-            syncProgressUI(self.progress)
-          },
-          onEnter: () => setLineVisible(true),
-          onEnterBack: () => setLineVisible(true),
-          onLeave: () => setLineVisible(false),
-          onLeaveBack: () => setLineVisible(false),
-          onRefresh: (self) => {
-            trackWidth = progressTrackRef.current
-              ? progressTrackRef.current.getBoundingClientRect().width
-              : 0
-            syncProgressUI(self.progress)
-            setLineVisible(self.isActive)
-          },
+      const pinMultiple = isMobile ? 2.4 : 4.0
+
+      const scrollTriggerConfig = {
+        trigger: sectionRef.current,
+        pin: true,
+        pinSpacing: true,
+        anticipatePin: isTouch ? 0 : 1,
+        scrub: isTouch ? true : 1,
+        start: 'top top',
+        end: () => `+=${Math.round(getStableViewportHeight() * pinMultiple)}`,
+        invalidateOnRefresh: true,
+        onUpdate: (self) => {
+          syncProgressUI(self.progress)
         },
+        onEnter: () => {
+          setIsOnScreen(true)
+          setLineVisible(true)
+        },
+        onEnterBack: () => {
+          setIsOnScreen(true)
+          setLineVisible(true)
+        },
+        onLeave: () => {
+          setIsOnScreen(false)
+          setLineVisible(false)
+        },
+        onLeaveBack: () => {
+          setIsOnScreen(false)
+          setLineVisible(false)
+        },
+        onRefresh: (self) => {
+          trackWidth = progressTrackRef.current
+            ? progressTrackRef.current.getBoundingClientRect().width
+            : 0
+          syncProgressUI(self.progress)
+          setIsOnScreen(self.isActive)
+          setLineVisible(self.isActive)
+        },
+      }
+
+      // Turn off ScrollTrigger snap on touch devices so it never fights momentum scroll
+      if (!isTouch) {
+        scrollTriggerConfig.snap = {
+          snapTo: (value) => {
+            if (!getHasUserScrolled()) return value
+            const step = 1 / (count - 1)
+            return Math.round(value / step) * step
+          },
+          duration: { min: 0.2, max: 0.45 },
+          delay: 0.08,
+          ease: 'power2.out',
+        }
+      }
+
+      const tl = gsap.timeline({
+        scrollTrigger: scrollTriggerConfig,
       })
 
       stRef.current = tl.scrollTrigger
 
       // Build 3 sequential transitions (each 1 unit long: t = i .. i+1)
       for (let i = 0; i < count - 1; i++) {
-        // 1. Outgoing giant title scales up, moves left, blurs, fades out
+        // 1. Outgoing giant title scales up, moves left, fades out (blur on desktop only)
         tl.to(
           titleRefs.current[i],
           {
             scale: exitScale,
             xPercent: -shiftX,
-            filter: maxExitBlur,
+            ...(useBlur ? { filter: maxExitBlur } : {}),
             opacity: 0,
             duration: 0.55,
             ease: 'power2.in',
@@ -228,11 +266,11 @@ export default function CinematicServices() {
           i
         )
 
-        // 2. Outgoing bg blurs, scales to 1.1, cross-fades out; incoming bg settles sharp
+        // 2. Outgoing bg scales to 1.1, cross-fades out (blur on desktop only); incoming bg settles sharp
         tl.to(
           bgRefs.current[i],
           {
-            filter: maxBgBlur,
+            ...(useBlur ? { filter: maxBgBlur } : {}),
             scale: 1.1,
             opacity: 0,
             duration: 0.7,
@@ -246,7 +284,7 @@ export default function CinematicServices() {
           {
             opacity: 1,
             scale: 1,
-            filter: 'blur(0px)',
+            ...(useBlur ? { filter: 'blur(0px)' } : {}),
             duration: 0.75,
             ease: 'power2.out',
             force3D: true,
@@ -271,13 +309,13 @@ export default function CinematicServices() {
         tl.set(slideRefs.current[i], { pointerEvents: 'none' }, i + 0.45)
         tl.set(slideRefs.current[i + 1], { pointerEvents: 'auto' }, i + 0.45)
 
-        // 4. Incoming title enters from right, settles to scale 1, sharp
+        // 4. Incoming title enters from right, settles to scale 1
         tl.to(
           titleRefs.current[i + 1],
           {
             xPercent: 0,
             scale: 1,
-            filter: 'blur(0px)',
+            ...(useBlur ? { filter: 'blur(0px)' } : {}),
             opacity: 1,
             duration: 0.6,
             ease: 'power3.out',
@@ -305,7 +343,7 @@ export default function CinematicServices() {
       ctx.revert()
       stRef.current = null
     }
-  }, [layoutReady, reducedMotion, isMobile, scenes])
+  }, [layoutReady, reducedMotion, isMobile, isTouch, scenes])
 
   const scrollToScene = useCallback(
     (idx) => {
@@ -380,7 +418,7 @@ export default function CinematicServices() {
       id="services"
       ref={sectionRef}
       aria-label="Our Signature Services"
-      className="relative w-full h-screen overflow-hidden z-10"
+      className="relative w-full h-svh-screen overflow-hidden isolate z-10"
     >
       {/* ── Full-Screen Background Photo Layers ── */}
       <div className="absolute inset-0 z-0 pointer-events-none">
@@ -390,7 +428,10 @@ export default function CinematicServices() {
             ref={(el) => {
               bgRefs.current[idx] = el
             }}
-            style={{ willChange: 'transform, opacity, filter', transform: 'translateZ(0)' }}
+            style={{
+              willChange: isOnScreen ? (isMobile ? 'transform, opacity' : 'transform, opacity, filter') : 'auto',
+              transform: 'translateZ(0)',
+            }}
             className="absolute inset-0 overflow-hidden"
           >
             <img
@@ -454,7 +495,7 @@ export default function CinematicServices() {
                     titleRefs.current[idx] = el
                   }}
                   style={{
-                    willChange: 'transform, opacity, filter',
+                    willChange: isOnScreen ? (isMobile ? 'transform, opacity' : 'transform, opacity, filter') : 'auto',
                     transform: 'translateZ(0)',
                     opacity: idx === 0 ? 1 : 0,
                   }}
@@ -472,7 +513,7 @@ export default function CinematicServices() {
                   </h2>
                   <span
                     aria-hidden="true"
-                    className="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-[#F5E09D]/15 border border-[#F5E09D]/45 flex items-center justify-center text-xl sm:text-2xl shrink-0 backdrop-blur-sm"
+                    className="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-[#F5E09D]/15 border border-[#F5E09D]/45 flex items-center justify-center text-xl sm:text-2xl shrink-0 md:backdrop-blur-sm"
                   >
                     {srv.icon}
                   </span>
@@ -483,7 +524,7 @@ export default function CinematicServices() {
                     metaRefs.current[idx] = el
                   }}
                   style={{
-                    willChange: 'transform, opacity',
+                    willChange: isOnScreen ? 'transform, opacity' : 'auto',
                     transform: 'translateZ(0)',
                     opacity: idx === 0 ? 1 : 0,
                   }}

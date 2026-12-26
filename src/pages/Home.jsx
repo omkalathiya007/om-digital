@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { ArrowRight, Phone, MessageSquare, Mail, MapPin, CheckCircle, Send, Sparkles, AlertCircle } from 'lucide-react'
+import { ArrowRight, Phone, MessageSquare, Mail, MapPin, CheckCircle, Send, Sparkles, AlertCircle, ExternalLink } from 'lucide-react'
 import SectionHeading from '../components/SectionHeading'
 import CoverflowCarousel from '../components/CoverflowCarousel'
 import CinematicServices from '../components/CinematicServices'
@@ -10,6 +10,7 @@ import Footer from '../components/Footer'
 import { PHOTOS } from '../data/sampleData'
 import { buildWhatsAppUrl, buildTelUrl, buildMailtoUrl } from '../lib/links'
 import { getBusinessSettings, subscribeBusinessSettings } from '../lib/settingsStore'
+import { isTouchDevice } from '../lib/scrollManager'
 
 export default function Home() {
   const [settings, setSettings] = useState(getBusinessSettings)
@@ -18,7 +19,12 @@ export default function Home() {
   const [formError, setFormError] = useState('')
   const [lastWaUrl, setLastWaUrl] = useState('')
   const [popupBlocked, setPopupBlocked] = useState(false)
+  const [isTouch, setIsTouch] = useState(() => isTouchDevice())
+  const [mapInteractive, setMapInteractive] = useState(false)
   const submitResetTimerRef = useRef(null)
+  const mapTimerRef = useRef(null)
+  const mapIframeRef = useRef(null)
+  const overlayTouchStartRef = useRef(null)
   const [formData, setFormData] = useState({
     name: '',
     phone: '',
@@ -28,11 +34,56 @@ export default function Home() {
   })
 
   useEffect(() => subscribeBusinessSettings(setSettings), [])
+
+  useEffect(() => {
+    const pointerMq = window.matchMedia('(pointer: coarse)')
+    const onPointerChange = (e) => setIsTouch(e.matches)
+    pointerMq.addEventListener('change', onPointerChange)
+    return () => pointerMq.removeEventListener('change', onPointerChange)
+  }, [])
+
+  const resetMapInactivityTimer = () => {
+    if (mapTimerRef.current) window.clearTimeout(mapTimerRef.current)
+    mapTimerRef.current = window.setTimeout(() => {
+      mapTimerRef.current = null
+      setMapInteractive(false)
+    }, 5000)
+  }
+
+  const unlockMap = () => {
+    setMapInteractive(true)
+    resetMapInactivityTimer()
+  }
+
+  useEffect(() => {
+    if (!isTouch || !mapInteractive) {
+      if (mapTimerRef.current) {
+        window.clearTimeout(mapTimerRef.current)
+        mapTimerRef.current = null
+      }
+      return
+    }
+    const onWindowBlur = () => {
+      if (document.activeElement === mapIframeRef.current) {
+        resetMapInactivityTimer()
+      }
+    }
+    window.addEventListener('blur', onWindowBlur)
+    return () => {
+      window.removeEventListener('blur', onWindowBlur)
+    }
+  }, [isTouch, mapInteractive])
+
   useEffect(() => {
     return () => {
       if (submitResetTimerRef.current) window.clearTimeout(submitResetTimerRef.current)
+      if (mapTimerRef.current) window.clearTimeout(mapTimerRef.current)
     }
   }, [])
+
+  const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+    settings.address || 'Mumbai, Maharashtra'
+  )}`
 
   const showcasePhotos = PHOTOS.slice(0, 5)
 
@@ -87,11 +138,11 @@ export default function Home() {
   }
 
   return (
-    <div className="w-full bg-transparent min-h-screen text-[#F5F1E8] relative">
+    <div className="w-full bg-transparent min-h-svh-screen text-[#F5F1E8] relative">
       {/* Background3D is mounted globally in App.jsx — no extra canvas here */}
 
       {/* ────────────────── 1. HERO SECTION ────────────────── */}
-      <section className="relative w-full min-h-screen flex flex-col items-center justify-center py-24 z-10">
+      <section className="relative w-full min-h-svh-screen flex flex-col items-center justify-center py-24 z-10">
         <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center flex flex-col items-center justify-center">
           {/* Badge */}
           <div className="inline-flex items-center gap-2.5 px-5 py-2 rounded-full bg-[#161616]/80 border border-[#F5E09D]/40 backdrop-blur-md mb-8">
@@ -134,7 +185,10 @@ export default function Home() {
       <CinematicServices />
 
       {/* ────────────────── 4. CONTACT & ENQUIRY SECTION ────────────────── */}
-      <section id="contact" className="w-full py-16 md:py-24 relative z-10 backdrop-blur-[2px]">
+      <section
+        id="contact"
+        className="w-full py-16 md:py-24 relative z-20 bg-[var(--bg)] md:bg-transparent md:backdrop-blur-[2px] overflow-x-clip"
+      >
         <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <SectionHeading
             title="Connect With OM DIGITAL"
@@ -218,8 +272,20 @@ export default function Home() {
               </div>
 
               {/* Responsive Google Maps Embed — minimum 400px tall */}
-              <div className="glass-card overflow-hidden rounded-2xl min-h-[400px] h-[400px] border border-[#F5E09D]/20 relative">
+              <div
+                className="glass-card overflow-hidden rounded-2xl min-h-[400px] h-[400px] border border-[#F5E09D]/20 relative"
+                onTouchStartCapture={() => {
+                  if (isTouch && mapInteractive) resetMapInactivityTimer()
+                }}
+                onTouchMoveCapture={() => {
+                  if (isTouch && mapInteractive) resetMapInactivityTimer()
+                }}
+                onPointerDownCapture={() => {
+                  if (isTouch && mapInteractive) resetMapInactivityTimer()
+                }}
+              >
                 <iframe
+                  ref={mapIframeRef}
                   title="OM Digital Studio Location"
                   src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d15082.909675204135!2d72.8258!3d19.0760!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x3be7c6306644edc1%3A0x5da4ed8f8d648c69!2sMumbai%2C%20Maharashtra!5e0!3m2!1sen!2sin!4v1620000000000!5m2!1sen!2sin"
                   width="100%"
@@ -228,6 +294,71 @@ export default function Home() {
                   allowFullScreen=""
                   loading="lazy"
                 />
+
+                {/* Touch-device scroll guard overlay: vertical swipes scroll page; tap unlocks for 5s */}
+                {isTouch && !mapInteractive && (
+                  <button
+                    type="button"
+                    aria-label="Tap to use the map"
+                    onTouchStart={(e) => {
+                      const t = e.touches[0]
+                      overlayTouchStartRef.current = { x: t.clientX, y: t.clientY, moved: false }
+                    }}
+                    onTouchMove={(e) => {
+                      const start = overlayTouchStartRef.current
+                      if (!start) return
+                      const t = e.touches[0]
+                      if (Math.hypot(t.clientX - start.x, t.clientY - start.y) > 10) {
+                        start.moved = true
+                      }
+                    }}
+                    onTouchCancel={() => {
+                      overlayTouchStartRef.current = null
+                    }}
+                    onClick={() => {
+                      const moved = overlayTouchStartRef.current?.moved
+                      overlayTouchStartRef.current = null
+                      if (!moved) {
+                        unlockMap()
+                      }
+                    }}
+                    style={{
+                      touchAction: 'pan-y',
+                      pointerEvents: 'auto',
+                      backgroundColor: 'transparent',
+                    }}
+                    className="absolute inset-0 z-10 flex items-center justify-center cursor-pointer"
+                  >
+                    <span
+                      style={{
+                        backgroundColor: 'rgba(16, 16, 16, 0.86)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--champagne)',
+                      }}
+                      className="px-4 py-2.5 min-h-[44px] inline-flex items-center rounded-full border font-['Poppins'] text-xs font-semibold tracking-wide shadow-lg pointer-events-none"
+                    >
+                      Tap to use the map
+                    </span>
+                  </button>
+                )}
+
+                {/* Direct "Open in Maps" link on touch devices so it works even while overlay guards scrolling */}
+                {isTouch && (
+                  <a
+                    href={mapsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      backgroundColor: 'rgba(16, 16, 16, 0.9)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--champagne)',
+                    }}
+                    className="absolute bottom-3 left-3 z-20 inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 rounded-full border font-['Poppins'] text-xs font-semibold shadow-lg"
+                  >
+                    <span>Open in Maps</span>
+                    <ExternalLink size={14} />
+                  </a>
+                )}
               </div>
             </motion.div>
 

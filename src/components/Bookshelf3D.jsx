@@ -9,16 +9,21 @@ import { Play, Film, ChevronLeft, ChevronRight, ArrowRight } from 'lucide-react'
 import { toWebPThumb } from '../lib/videoStore'
 import { useStartup } from '../lib/StartupContext'
 import {
+  initScrollEnvironment,
   getHasUserScrolled,
   getIsNavigating,
   setIsNavigating,
   killAllScrollMotion,
   ignoreScrollInputFor,
+  getStableViewportHeight,
+  isTouchDevice,
+  classifySwipeIntent,
   scrollToPosition,
   scrollToElement,
 } from '../lib/scrollManager'
 
 gsap.registerPlugin(ScrollTrigger)
+initScrollEnvironment()
 
 // Luxury 3D spine palette in rotation (all pairs >= 4.5:1 contrast)
 const SPINE_PALETTE = [
@@ -150,7 +155,7 @@ export default function Bookshelf3D({
   const stRef = useRef(null)
   const activeFloatRef = useRef(0)
   const lastReportedIdxRef = useRef(0)
-  const touchStartXRef = useRef(null)
+  const touchStateRef = useRef(null)
   const isProgrammaticScrollRef = useRef(false)
   const isNavigatingToAlbumRef = useRef(false)
   const lastActionTsRef = useRef(0)
@@ -158,6 +163,7 @@ export default function Bookshelf3D({
   const pointerDownRef = useRef(null)
   const onActiveChangeRef = useRef(onActiveChange)
   const onOpenActionRef = useRef(onOpenAction)
+  const activeIndexRef = useRef(0)
 
   useEffect(() => {
     onActiveChangeRef.current = onActiveChange
@@ -174,6 +180,7 @@ export default function Bookshelf3D({
       ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
       : false
   )
+  const [isTouch, setIsTouch] = useState(() => isTouchDevice())
 
   const count = items.length
   const activeIndex = useMemo(() => {
@@ -181,6 +188,10 @@ export default function Bookshelf3D({
     if (count === 0) return 0
     return Math.min(Math.max(raw, 0), count - 1)
   }, [controlledIndex, internalIndex, count])
+
+  useEffect(() => {
+    activeIndexRef.current = activeIndex
+  }, [activeIndex])
 
   const setActive = useCallback(
     (nextIdx) => {
@@ -308,6 +319,10 @@ export default function Bookshelf3D({
     const onMqChange = (e) => setReducedMotion(e.matches)
     mq.addEventListener('change', onMqChange)
 
+    const pointerMq = window.matchMedia('(pointer: coarse)')
+    const onPointerChange = (e) => setIsTouch(e.matches)
+    pointerMq.addEventListener('change', onPointerChange)
+
     const onResize = () => {
       setViewportMode(getViewportMode())
     }
@@ -315,6 +330,7 @@ export default function Bookshelf3D({
 
     return () => {
       mq.removeEventListener('change', onMqChange)
+      pointerMq.removeEventListener('change', onPointerChange)
       window.removeEventListener('resize', onResize)
     }
   }, [])
@@ -409,31 +425,15 @@ export default function Bookshelf3D({
       const bookPhase = 0.88
       const totalScrollVh = Math.round((count * 100) / bookPhase)
 
-      const st = ScrollTrigger.create({
+      const stConfig = {
         trigger: sectionRef.current,
         pin: true,
-        anticipatePin: 1,
-        scrub: 1,
+        pinSpacing: true,
+        anticipatePin: isTouch ? 0 : 1,
+        scrub: isTouch ? true : 1,
         start: 'top top',
-        end: `+=${totalScrollVh}%`,
+        end: () => `+=${Math.round(getStableViewportHeight() * (totalScrollVh / 100))}`,
         invalidateOnRefresh: true,
-        snap: {
-          snapTo: (value) => {
-            if (
-              getIsNavigating() ||
-              isNavigatingToAlbumRef.current ||
-              !getHasUserScrolled()
-            ) {
-              return value
-            }
-            if (value > bookPhase) return value
-            const step = bookPhase / (count - 1)
-            return Math.round(value / step) * step
-          },
-          duration: { min: 0.18, max: 0.42 },
-          delay: 0.05,
-          ease: 'power2.out',
-        },
         onUpdate: (self) => {
           if (getIsNavigating() || isNavigatingToAlbumRef.current) {
             return
@@ -459,7 +459,29 @@ export default function Bookshelf3D({
             }
           }
         },
-      })
+      }
+
+      if (!isTouch) {
+        stConfig.snap = {
+          snapTo: (value) => {
+            if (
+              getIsNavigating() ||
+              isNavigatingToAlbumRef.current ||
+              !getHasUserScrolled()
+            ) {
+              return value
+            }
+            if (value > bookPhase) return value
+            const step = bookPhase / (count - 1)
+            return Math.round(value / step) * step
+          },
+          duration: { min: 0.18, max: 0.42 },
+          delay: 0.05,
+          ease: 'power2.out',
+        }
+      }
+
+      const st = ScrollTrigger.create(stConfig)
 
       stRef.current = st
     }, sectionRef)
@@ -468,7 +490,7 @@ export default function Bookshelf3D({
       ctx.revert()
       stRef.current = null
     }
-  }, [layoutReady, count, isMobile, reducedMotion, dims, applyFloatPose])
+  }, [layoutReady, count, isMobile, isTouch, reducedMotion, dims, applyFloatPose])
 
   // Sync mobile/tap/keyboard selection smoothly when not pinned
   const animateFloatTo = useCallback(
@@ -600,27 +622,63 @@ export default function Bookshelf3D({
     }
   }
 
-  const handleTouchStart = (e) => {
-    if (e.target?.closest?.('button, [data-book-cta="true"]')) return
-    touchStartXRef.current = e.touches[0].clientX
-  }
+  // Passive touch listeners: react ONLY to horizontal intent (< 30 deg from horizontal, distance > 12px)
+  useEffect(() => {
+    const el = sectionRef.current
+    if (!el || count === 0 || reducedMotion) return
 
-  const handleTouchEnd = (e) => {
-    if (e.target?.closest?.('button, [data-book-cta="true"]')) {
-      touchStartXRef.current = null
-      return
+    const onTouchStart = (e) => {
+      if (e.target?.closest?.('button, [data-book-cta="true"], [data-book-play="true"]')) {
+        touchStateRef.current = null
+        return
+      }
+      const t = e.touches[0]
+      if (!t) return
+      touchStateRef.current = { x: t.clientX, y: t.clientY, intent: null }
     }
-    if (touchStartXRef.current === null) return
-    const delta = e.changedTouches[0].clientX - touchStartXRef.current
-    touchStartXRef.current = null
-    if (Math.abs(delta) > 40) {
-      if (delta < 0 && activeIndex < count - 1) {
-        handleSelectBook(activeIndex + 1)
-      } else if (delta > 0 && activeIndex > 0) {
-        handleSelectBook(activeIndex - 1)
+
+    const onTouchMove = (e) => {
+      const state = touchStateRef.current
+      if (!state || state.intent) return
+      const t = e.touches[0]
+      if (!t) return
+      state.intent = classifySwipeIntent(t.clientX - state.x, t.clientY - state.y)
+    }
+
+    const onTouchEnd = (e) => {
+      const state = touchStateRef.current
+      touchStateRef.current = null
+      if (!state) return
+      const t = e.changedTouches[0]
+      if (!t) return
+      const dx = t.clientX - state.x
+      const dy = t.clientY - state.y
+      const finalIntent = state.intent ?? classifySwipeIntent(dx, dy)
+      if (finalIntent === 'horizontal' && classifySwipeIntent(dx, dy) === 'horizontal' && Math.abs(dx) > 40) {
+        if (dx < 0 && activeIndexRef.current < count - 1) {
+          handleSelectBook(activeIndexRef.current + 1)
+        } else if (dx > 0 && activeIndexRef.current > 0) {
+          handleSelectBook(activeIndexRef.current - 1)
+        }
       }
     }
-  }
+
+    const onTouchCancel = () => {
+      touchStateRef.current = null
+    }
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true })
+    el.addEventListener('touchmove', onTouchMove, { passive: true })
+    el.addEventListener('touchend', onTouchEnd, { passive: true })
+    el.addEventListener('touchcancel', onTouchCancel, { passive: true })
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart)
+      el.removeEventListener('touchmove', onTouchMove)
+      el.removeEventListener('touchend', onTouchEnd)
+      el.removeEventListener('touchcancel', onTouchCancel)
+    }
+  }, [count, reducedMotion, handleSelectBook])
 
   if (count === 0) {
     return (
@@ -768,11 +826,11 @@ export default function Bookshelf3D({
       id={id}
       ref={sectionRef}
       tabIndex={0}
+      data-inview={isOnScreen ? 'true' : 'false'}
       onKeyDown={handleKeyDown}
-      onTouchStart={handleTouchStart}
-      onTouchEnd={handleTouchEnd}
       aria-label={title}
-      className={`relative z-10 w-full bg-transparent overflow-x-clip focus:outline-none flex flex-col justify-center ${isMobile ? 'py-10' : 'min-h-screen py-12'
+      style={{ touchAction: 'pan-y pinch-zoom' }}
+      className={`touch-pan-y-pinch relative z-10 w-full bg-transparent overflow-x-clip focus:outline-none flex flex-col justify-center ${isMobile ? 'py-10' : 'min-h-svh-screen py-12'
         }`}
     >
       {/* Soft gold spotlight at top + vignette (no bright panel behind shelf) */}
@@ -865,7 +923,7 @@ export default function Bookshelf3D({
                   transformStyle: 'preserve-3d',
                   willChange: isOnScreen ? 'transform, width' : 'auto',
                 }}
-                className="bookshelf-book relative shrink-0 cursor-pointer group focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4AF37]"
+                className="bookshelf-book touch-pan-y-pinch relative shrink-0 cursor-pointer group focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D4AF37]"
               >
                 {/* Hover lift wrapper (lifts closed spine 8px on desktop) */}
                 <div
@@ -1108,6 +1166,9 @@ export default function Bookshelf3D({
                               idx,
                             }
                           }}
+                          onPointerCancel={() => {
+                            pointerDownRef.current = null
+                          }}
                           onPointerUp={(e) => {
                             e.stopPropagation()
                             const down = pointerDownRef.current
@@ -1178,6 +1239,9 @@ export default function Bookshelf3D({
                             categoryId: item.id,
                             idx,
                           }
+                        }}
+                        onPointerCancel={() => {
+                          pointerDownRef.current = null
                         }}
                         onPointerUp={(e) => {
                           e.stopPropagation()
@@ -1251,7 +1315,7 @@ export default function Bookshelf3D({
             }}
           />
           <div
-            className="w-3/4 h-8 mx-auto -mt-3 rounded-full blur-xl opacity-45"
+            className="w-3/4 h-8 mx-auto -mt-3 rounded-full blur-md md:blur-xl opacity-45"
             style={{
               background:
                 'radial-gradient(ellipse at center, rgba(212, 175, 55, 0.35) 0%, transparent 72%)',

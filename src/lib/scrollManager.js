@@ -6,6 +6,8 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger'
 gsap.registerPlugin(ScrollTrigger)
 
 const MAX_LOCK_MS = 1000
+const HORIZONTAL_SWIPE_TAN = Math.tan((30 * Math.PI) / 180) // tan(30deg) ~ 0.57735
+const SWIPE_INTENT_MIN_PX = 12
 
 let initialized = false
 let hasUserScrolled = false
@@ -15,6 +17,56 @@ let refreshTimer = null
 let refreshCount = 0
 let inputIgnoreCleanup = null
 let inputIgnoreTimer = null
+let stableViewportHeight = 0
+let lastMeasuredWidth = 0
+
+export function isTouchDevice() {
+  if (typeof window === 'undefined') return false
+  return window.matchMedia('(pointer: coarse)').matches
+}
+
+export function measureStableViewportHeight() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return 720
+  }
+  let svh = 0
+  try {
+    const probe = document.createElement('div')
+    probe.setAttribute('aria-hidden', 'true')
+    probe.style.cssText =
+      'position:fixed;top:0;left:0;width:0;height:100vh;height:100svh;visibility:hidden;pointer-events:none;'
+    document.body.appendChild(probe)
+    svh = probe.getBoundingClientRect().height
+    probe.remove()
+  } catch {
+    svh = 0
+  }
+  const fallback = window.innerHeight || 720
+  const measured = svh > 0 ? Math.round(svh) : fallback
+  stableViewportHeight = measured
+  lastMeasuredWidth = window.innerWidth
+  return measured
+}
+
+export function getStableViewportHeight() {
+  if (typeof window === 'undefined') return 720
+  if (stableViewportHeight <= 0) {
+    return measureStableViewportHeight()
+  }
+  return stableViewportHeight
+}
+
+/**
+ * Classifies a touch gesture once displacement exceeds 12px.
+ * Returns 'horizontal' only when angle from horizontal is strictly < 30 degrees.
+ */
+export function classifySwipeIntent(dx, dy) {
+  const dist = Math.hypot(dx, dy)
+  if (dist <= SWIPE_INTENT_MIN_PX) return null
+  const absDx = Math.abs(dx)
+  const absDy = Math.abs(dy)
+  return absDy < absDx * HORIZONTAL_SWIPE_TAN ? 'horizontal' : 'vertical'
+}
 
 export function initScrollEnvironment() {
   if (typeof window === 'undefined') return
@@ -25,6 +77,7 @@ export function initScrollEnvironment() {
     }
     ScrollTrigger.clearScrollMemory('manual')
     ScrollTrigger.config({ ignoreMobileResize: true })
+    measureStableViewportHeight()
   }
 }
 
@@ -107,12 +160,17 @@ export function ignoreScrollInputFor(ms = 350) {
     e.stopPropagation()
   }
 
+  const blockTouch = !isTouchDevice()
   window.addEventListener('wheel', blockInput, { passive: false, capture: true })
-  window.addEventListener('touchmove', blockInput, { passive: false, capture: true })
+  if (blockTouch) {
+    window.addEventListener('touchmove', blockInput, { passive: false, capture: true })
+  }
 
   inputIgnoreCleanup = () => {
     window.removeEventListener('wheel', blockInput, { capture: true })
-    window.removeEventListener('touchmove', blockInput, { capture: true })
+    if (blockTouch) {
+      window.removeEventListener('touchmove', blockInput, { capture: true })
+    }
   }
 
   inputIgnoreTimer = window.setTimeout(() => {
@@ -235,9 +293,30 @@ export function setupUserScrollListeners() {
 export function setupDebouncedResizeListeners() {
   if (typeof window === 'undefined') return () => { }
 
-  const onResize = () => scheduleDebouncedRefresh(200)
-  const onOrientation = () => scheduleDebouncedRefresh(200)
-  const onFullscreen = () => scheduleDebouncedRefresh(200)
+  if (lastMeasuredWidth === 0) {
+    lastMeasuredWidth = window.innerWidth
+  }
+
+  const refreshWithStableHeight = () => {
+    measureStableViewportHeight()
+    scheduleDebouncedRefresh(250)
+  }
+
+  // Refresh ScrollTrigger ONLY on width changes — never on height-only address bar resizes
+  const onResize = () => {
+    const nextWidth = window.innerWidth
+    if (nextWidth === lastMeasuredWidth) return
+    lastMeasuredWidth = nextWidth
+    refreshWithStableHeight()
+  }
+
+  const onOrientation = () => {
+    refreshWithStableHeight()
+  }
+
+  const onFullscreen = () => {
+    refreshWithStableHeight()
+  }
 
   window.addEventListener('resize', onResize, { passive: true })
   window.addEventListener('orientationchange', onOrientation, { passive: true })

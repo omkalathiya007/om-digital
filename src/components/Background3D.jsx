@@ -2,11 +2,11 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // Fixed full-screen subtle particle background behind all content.
 // • Soft cream-gold Sparkles (#F5E09D), low opacity, small size.
-// • Count: 100 on desktop, 30 on mobile.
-// • Respects prefers-reduced-motion.
+// • Count: 100 on desktop, 20 on mobile.
+// • Respects prefers-reduced-motion and pauses when tab is hidden.
 // • WebGL fallback: subtle dark gradient (#0A0A0A to #161616).
 // ─────────────────────────────────────────────────────────────────────────────
-import { Suspense } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { Canvas } from '@react-three/fiber'
 import { Sparkles } from '@react-three/drei'
 
@@ -28,12 +28,34 @@ function GradientFallback() {
 }
 
 export default function Background3D() {
-  const isMobile =
-    typeof window !== 'undefined' && window.innerWidth < 768
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 768
+  )
+  const [reducedMotion, setReducedMotion] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+  const [isTabHidden, setIsTabHidden] = useState(
+    () => typeof document !== 'undefined' && document.hidden
+  )
 
-  const reducedMotion =
-    typeof window !== 'undefined' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth < 768)
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onMq = (e) => setReducedMotion(e.matches)
+    const onVisibility = () => setIsTabHidden(document.hidden)
+
+    window.addEventListener('resize', onResize, { passive: true })
+    mq.addEventListener('change', onMq)
+    document.addEventListener('visibilitychange', onVisibility)
+
+    return () => {
+      window.removeEventListener('resize', onResize)
+      mq.removeEventListener('change', onMq)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
 
   let webglOk = false
   try {
@@ -45,6 +67,8 @@ export default function Background3D() {
 
   if (!webglOk) return <GradientFallback />
 
+  const paused = isTabHidden || reducedMotion
+
   return (
     <div
       aria-hidden="true"
@@ -53,18 +77,19 @@ export default function Background3D() {
     >
       <Suspense fallback={<GradientFallback />}>
         <Canvas
+          frameloop={paused ? 'demand' : 'always'}
           style={{ width: '100%', height: '100%', display: 'block', pointerEvents: 'none' }}
           camera={{ position: [0, 0, 6], fov: 45 }}
-          dpr={[1, 1.5]}
-          gl={{ antialias: true, alpha: true }}
+          dpr={isMobile ? 1 : [1, 1.5]}
+          gl={{ antialias: !isMobile, alpha: true }}
           performance={{ min: 0.5 }}
         >
           <Sparkles
-            count={isMobile ? 30 : 100}
+            count={isMobile ? 20 : 100}
             scale={[12, 8, 6]}
             size={2}
             opacity={0.45}
-            speed={reducedMotion ? 0 : 0.3}
+            speed={paused ? 0 : 0.3}
             color={ACCENT}
           />
         </Canvas>

@@ -5,7 +5,7 @@
 // Never blocks or hijacks user scrolling or keyboard navigation.
 // Respects 'prefers-reduced-motion'.
 // ─────────────────────────────────────────────────────────────────
-import React, { useEffect } from 'react'
+import React, { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import Lenis from 'lenis'
 import gsap from 'gsap'
@@ -22,6 +22,12 @@ export function scrollToTarget(target, offset = -80, immediate = true) {
 
 export default function SmoothScroll({ children }) {
   const location = useLocation()
+  const [disableSmoothScroll, setDisableSmoothScroll] = useState(() => {
+    if (typeof window === 'undefined') return true
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const isCoarsePointer = window.matchMedia('(pointer: coarse)').matches
+    return prefersReducedMotion || isCoarsePointer
+  })
   const { scrollYProgress } = useScroll()
   const scaleX = useSpring(scrollYProgress, {
     stiffness: 200,
@@ -29,19 +35,34 @@ export default function SmoothScroll({ children }) {
     restDelta: 0.001
   })
 
+  // Listen to reduced-motion and coarse-pointer changes (disable Lenis on touch devices)
+  useEffect(() => {
+    const motionMq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const pointerMq = window.matchMedia('(pointer: coarse)')
+    const update = () => {
+      setDisableSmoothScroll(motionMq.matches || pointerMq.matches)
+    }
+    update()
+    motionMq.addEventListener('change', update)
+    pointerMq.addEventListener('change', update)
+    return () => {
+      motionMq.removeEventListener('change', update)
+      pointerMq.removeEventListener('change', update)
+    }
+  }, [])
+
   // Reset top progress bar to 0 on initial load and every route change
   useEffect(() => {
     scaleX.jump(0)
   }, [location.pathname, scaleX])
 
   useEffect(() => {
-    // Check user accessibility preference
-    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (prefersReducedMotion) {
-      return // Respect reduced motion: leave native scrolling untouched
+    if (disableSmoothScroll) {
+      // Leave native touch scrolling and reduced-motion scrolling completely untouched
+      return
     }
 
-    // Initialize Lenis
+    // Initialize Lenis (desktop fine-pointer devices only)
     const lenis = new Lenis({
       duration: 1.2,
       easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
@@ -75,7 +96,7 @@ export default function SmoothScroll({ children }) {
       gsap.ticker.remove(updateTicker)
       lenis.destroy()
     }
-  }, [])
+  }, [disableSmoothScroll])
 
   return (
     <>

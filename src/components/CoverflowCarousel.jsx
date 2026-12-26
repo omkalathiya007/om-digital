@@ -13,9 +13,17 @@ import {
   getCachedRect,
 } from '../lib/pointerManager'
 import { useStartup } from '../lib/StartupContext'
-import { getHasUserScrolled, scrollToPosition } from '../lib/scrollManager'
+import {
+  initScrollEnvironment,
+  getHasUserScrolled,
+  getStableViewportHeight,
+  isTouchDevice,
+  classifySwipeIntent,
+  scrollToPosition,
+} from '../lib/scrollManager'
 
 gsap.registerPlugin(ScrollTrigger)
+initScrollEnvironment()
 
 export default function CoverflowCarousel({
   photos,
@@ -41,17 +49,24 @@ export default function CoverflowCarousel({
       ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
       : false
   )
+  const [isTouch, setIsTouch] = useState(() => isTouchDevice())
 
   // Center card mouse tilt via DOM ref (zero React re-renders)
   const centerTiltRef = useRef(null)
   const centerHoverRef = useRef(false)
 
-  // Touch swipe tracking (mobile)
-  const touchStartX = useRef(null)
+  // Touch swipe tracking (strict horizontal intent, passive listeners)
+  const stageElRef = useRef(null)
+  const touchStateRef = useRef(null)
+  const activeIndexRef = useRef(0)
 
   const isMobile = viewportWidth < 768
   const isTablet = viewportWidth >= 768 && viewportWidth < 1024
   const activeIndex = Math.round(activeFloat)
+
+  useEffect(() => {
+    activeIndexRef.current = activeIndex
+  }, [activeIndex])
 
   useEffect(() => {
     if (photos[activeIndex]) {
@@ -64,6 +79,10 @@ export default function CoverflowCarousel({
     const onMqChange = (e) => setReducedMotion(e.matches)
     mq.addEventListener('change', onMqChange)
 
+    const pointerMq = window.matchMedia('(pointer: coarse)')
+    const onPointerChange = (e) => setIsTouch(e.matches)
+    pointerMq.addEventListener('change', onPointerChange)
+
     const onResize = () => {
       setViewportWidth(window.innerWidth)
     }
@@ -71,6 +90,7 @@ export default function CoverflowCarousel({
 
     return () => {
       mq.removeEventListener('change', onMqChange)
+      pointerMq.removeEventListener('change', onPointerChange)
       window.removeEventListener('resize', onResize)
     }
   }, [])
@@ -86,14 +106,20 @@ export default function CoverflowCarousel({
     }
 
     const ctx = gsap.context(() => {
-      stRef.current = ScrollTrigger.create({
+      const config = {
         trigger: sectionRef.current,
         pin: pinRef.current,
+        pinSpacing: true,
         start: 'top top',
-        end: '+=320%',
-        scrub: 0.7,
-        anticipatePin: 1,
-        snap: {
+        end: () => `+=${Math.round(getStableViewportHeight() * 3.2)}`,
+        scrub: isTouch ? true : 0.7,
+        anticipatePin: isTouch ? 0 : 1,
+        onUpdate: (self) => {
+          setActiveFloat(Math.min(Math.max(self.progress, 0), 1) * (count - 1))
+        },
+      }
+      if (!isTouch) {
+        config.snap = {
           snapTo: (value) => {
             if (!getHasUserScrolled()) return value
             const step = 1 / (count - 1)
@@ -102,18 +128,16 @@ export default function CoverflowCarousel({
           duration: { min: 0.2, max: 0.45 },
           delay: 0.08,
           ease: 'power2.out',
-        },
-        onUpdate: (self) => {
-          setActiveFloat(Math.min(Math.max(self.progress, 0), 1) * (count - 1))
-        },
-      })
+        }
+      }
+      stRef.current = ScrollTrigger.create(config)
     }, sectionRef)
 
     return () => {
       ctx.revert()
       stRef.current = null
     }
-  }, [layoutReady, disableScrollPin, isMobile, reducedMotion, count])
+  }, [layoutReady, disableScrollPin, isMobile, isTouch, reducedMotion, count])
 
   // Navigate to a specific card (syncs cleanly via unified scrollManager helper)
   const goToIndex = useCallback(
@@ -137,7 +161,8 @@ export default function CoverflowCarousel({
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return
       if (document.querySelector('.lightbox-overlay')) return
       const rect = sectionRef.current.getBoundingClientRect()
-      const inView = rect.top < window.innerHeight * 0.6 && rect.bottom > window.innerHeight * 0.4
+      const stableVh = getStableViewportHeight()
+      const inView = rect.top < stableVh * 0.6 && rect.bottom > stableVh * 0.4
       if (!inView) return
 
       if (e.key === 'ArrowRight') {
@@ -152,19 +177,66 @@ export default function CoverflowCarousel({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [activeIndex, goToIndex])
 
-  // Touch swipe handlers for mobile
-  const handleTouchStart = (e) => {
-    touchStartX.current = e.touches[0].clientX
-  }
+  // Passive touch listeners: react ONLY to horizontal intent (< 30 deg from horizontal, distance > 12px)
+  useEffect(() => {
+    const el = stageElRef.current
+    if (!el) return
 
-  const handleTouchEnd = (e) => {
-    if (touchStartX.current === null) return
-    const diff = touchStartX.current - e.changedTouches[0].clientX
-    if (Math.abs(diff) > 40) {
-      goToIndex(diff > 0 ? activeIndex + 1 : activeIndex - 1)
+    const onTouchStart = (e) => {
+      const t = e.touches[0]
+      if (!t) return
+      touchStateRef.current = { x: t.clientX, y: t.clientY, intent: null }
     }
-    touchStartX.current = null
-  }
+
+    const onTouchMove = (e) => {
+      const state = touchStateRef.current
+      if (!state || state.intent) return
+      const t = e.touches[0]
+      if (!t) return
+      state.intent = classifySwipeIntent(t.clientX - state.x, t.clientY - state.y)
+    }
+
+    const onTouchEnd = (e) => {
+      const state = touchStateRef.current
+      touchStateRef.current = null
+      if (!state) return
+      const t = e.changedTouches[0]
+      if (!t) return
+      const dx = t.clientX - state.x
+      const dy = t.clientY - state.y
+      const finalIntent = state.intent ?? classifySwipeIntent(dx, dy)
+      if (finalIntent === 'horizontal' && classifySwipeIntent(dx, dy) === 'horizontal' && Math.abs(dx) > 40) {
+        goToIndex(dx < 0 ? activeIndexRef.current + 1 : activeIndexRef.current - 1)
+      }
+    }
+
+    const onTouchCancel = () => {
+      touchStateRef.current = null
+    }
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true })
+    el.addEventListener('touchmove', onTouchMove, { passive: true })
+    el.addEventListener('touchend', onTouchEnd, { passive: true })
+    el.addEventListener('touchcancel', onTouchCancel, { passive: true })
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart)
+      el.removeEventListener('touchmove', onTouchMove)
+      el.removeEventListener('touchend', onTouchEnd)
+      el.removeEventListener('touchcancel', onTouchCancel)
+    }
+  }, [goToIndex])
+
+  const setStageRef = useCallback(
+    (node) => {
+      stageElRef.current = node
+      const extRef = sceneRefs?.cardsStageRef
+      if (!extRef) return
+      if (typeof extRef === 'function') extRef(node)
+      else extRef.current = node
+    },
+    [sceneRefs]
+  )
 
   // Desktop center-card mouse tilt via shared pointerManager + cached rect
   useEffect(() => {
@@ -213,7 +285,7 @@ export default function CoverflowCarousel({
           ? 'py-6 md:py-10'
           : isMobile || reducedMotion
             ? 'py-16'
-            : 'min-h-screen py-12 md:py-16'
+            : 'min-h-svh-screen py-12 md:py-16'
           }`}
       >
         <div className="w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -228,11 +300,10 @@ export default function CoverflowCarousel({
 
           {/* ── 3D Coverflow Stage (per-card perspective keeps hit-testing flat & accurate) ── */}
           <div
-            ref={sceneRefs?.cardsStageRef}
-            onTouchStart={handleTouchStart}
-            onTouchEnd={handleTouchEnd}
-            className="relative w-full h-[340px] sm:h-[400px] lg:h-[440px] flex items-center justify-center select-none"
+            ref={setStageRef}
+            className="touch-pan-y-pinch relative w-full h-[340px] sm:h-[400px] lg:h-[440px] flex items-center justify-center select-none"
             style={{
+              touchAction: 'pan-y pinch-zoom',
               willChange: sceneRefs ? 'transform, opacity' : undefined,
             }}
           >
@@ -270,12 +341,12 @@ export default function CoverflowCarousel({
                   ? 1 - absOffset * 0.15
                   : Math.max(0.6, 0.85 - (absOffset - 1) * 0.25)
 
-              // Keep photos sharp: 0 blur on center & first neighbors, 1px only on far cards
+              // Keep photos sharp: 0 blur on center & first neighbors, skip blur on mobile
               const filterValue = reducedMotion
                 ? 'none'
                 : isCenter
                   ? 'brightness(1)'
-                  : isFar
+                  : isFar && !isMobile
                     ? 'brightness(0.8) blur(1px)'
                     : 'brightness(0.8)'
 
@@ -305,7 +376,7 @@ export default function CoverflowCarousel({
                       goToIndex(idx)
                     }
                   }}
-                  className={`absolute w-[230px] sm:w-[275px] lg:w-[310px] aspect-[3/4] rounded-[24px] overflow-hidden bg-[#101010] will-change-transform ${isCenter ? 'cursor-default' : 'cursor-pointer'
+                  className={`touch-pan-y-pinch absolute w-[230px] sm:w-[275px] lg:w-[310px] aspect-[3/4] rounded-[24px] overflow-hidden bg-[#101010] will-change-transform ${isCenter ? 'cursor-default' : 'cursor-pointer'
                     }`}
                   style={{
                     zIndex,
